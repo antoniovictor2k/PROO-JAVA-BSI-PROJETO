@@ -1,0 +1,3 @@
+# Mantém o final de linha correto dos scripts do Maven Wrapper em qualquer sistema
+mvnw text eol=lf
+*.cmd text eol=crlf
