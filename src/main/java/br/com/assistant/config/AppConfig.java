@@ -5,6 +5,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Properties;
 import java.util.Set;
@@ -13,16 +14,60 @@ import java.util.stream.Collectors;
 /**
  * Configuração da aplicação, carregada do arquivo config.properties.
  *
- * @param sessionDir pasta onde a sessão do WhatsApp (perfil do navegador) fica salva
- * @param browser    navegador controlado pelo Selenium
- * @param bot        regras de funcionamento do bot
- * @param headless   true para rodar o navegador sem janela (só pelo terminal)
+ * @param sessionDir    pasta onde a sessão do WhatsApp (perfil do navegador) fica salva
+ * @param browser       navegador controlado pelo Selenium
+ * @param bot           regras de funcionamento do bot
+ * @param headless      true para rodar o navegador sem janela (só pelo terminal)
+ * @param debugDom      true para gravar o HTML da conversa em session/dom-dump.html (diagnóstico)
+ * @param transcription chaves e opções dos provedores de transcrição (Gemini e Groq)
  */
-public record AppConfig(Path sessionDir, Browser browser, BotSettings bot, boolean headless) {
+public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
+                        boolean headless, boolean debugDom, TranscriptionSettings transcription) {
 
     /** Regras de funcionamento do bot. */
     public record BotSettings(String commandPrefix, String replyPrefix,
                               String selfNumber, Set<String> allowedNumbers) { }
+
+    /**
+     * Configuração da transcrição de áudio.
+     *
+     * @param geminiApiKey chave do Gemini (principal). Vazia = desativado.
+     * @param geminiModel  nome do modelo do Gemini (ex.: gemini-3.8-flash)
+     * @param groqApiKey   chave do Groq (opcional). Vazia = desativado.
+     * @param groqModel    nome do modelo do Groq (ex.: whisper-large-v3-turbo)
+     * @param cooldown     tempo que um provedor fica pausado depois de uma falha temporária
+     * @param voskEnabled  true para transcrever na própria máquina, sem internet
+     * @param voskModelDir pasta onde fica o modelo de voz do Vosk
+     * @param voskModelUrl endereço do modelo, baixado automaticamente na primeira execução
+     */
+    public record TranscriptionSettings(String geminiApiKey, String geminiModel,
+                                        String groqApiKey, String groqModel, Duration cooldown,
+                                        boolean voskEnabled, Path voskModelDir, String voskModelUrl) {
+        public boolean geminiEnabled() {
+            return geminiApiKey != null && !geminiApiKey.isBlank();
+        }
+
+        public boolean groqEnabled() {
+            return groqApiKey != null && !groqApiKey.isBlank();
+        }
+
+        public boolean anyEnabled() {
+            return geminiEnabled() || groqEnabled() || voskEnabled;
+        }
+    }
+
+    /**
+     * Modelo grande de português do Vosk (~1,7 GB), baixado na primeira execução.
+     *
+     * É o que entende melhor fala solta. Em máquina apertada de disco ou memória, troque
+     * por {@link #SMALL_VOSK_MODEL_URL} na propriedade {@code vosk.model-url}.
+     */
+    public static final String DEFAULT_VOSK_MODEL_URL =
+            "https://alphacephei.com/vosk/models/vosk-model-pt-fb-v0.1.1-20220516_2113.zip";
+
+    /** Modelo pequeno (~31 MB): cabe em qualquer lugar, mas erra bem mais palavras. */
+    public static final String SMALL_VOSK_MODEL_URL =
+            "https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip";
 
     /** Lê o arquivo informado (em UTF-8) e monta a configuração. */
     public static AppConfig load(Path file) {
@@ -51,8 +96,19 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot, boole
                 parseNumbers(props.getProperty("bot.allowed-numbers", "")));
 
         boolean headless = Boolean.parseBoolean(props.getProperty("whatsapp.headless", "false").trim());
+        boolean debugDom = Boolean.parseBoolean(props.getProperty("bot.debug-dom", "false").trim());
 
-        return new AppConfig(sessionDir, browser, bot, headless);
+        TranscriptionSettings transcription = new TranscriptionSettings(
+                props.getProperty("gemini.api-key", "").trim(),
+                props.getProperty("gemini.model", "gemini-3.8-flash").trim(),
+                props.getProperty("groq.api-key", "").trim(),
+                props.getProperty("groq.model", "whisper-large-v3-turbo").trim(),
+                Duration.ofSeconds(parseLong(props.getProperty("transcription.cooldown-seconds", "60"))),
+                Boolean.parseBoolean(props.getProperty("vosk.enabled", "true").trim()),
+                Path.of(props.getProperty("vosk.model-dir", "models/vosk-pt").trim()),
+                props.getProperty("vosk.model-url", DEFAULT_VOSK_MODEL_URL).trim());
+
+        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription);
     }
 
     private static String required(Properties props, String key) {
@@ -61,6 +117,14 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot, boole
             throw new ConfigException("Configuração obrigatória ausente: " + key);
         }
         return value.trim();
+    }
+
+    private static long parseLong(String value) {
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            throw new ConfigException("Valor numérico inválido: " + value);
+        }
     }
 
     private static Set<String> parseNumbers(String csv) {

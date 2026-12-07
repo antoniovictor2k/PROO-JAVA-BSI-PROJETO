@@ -1,6 +1,7 @@
 package br.com.assistant.messaging.selenium;
 
 import br.com.assistant.config.PhoneNumbers;
+import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.IncomingMessage;
 
 import java.time.Instant;
@@ -10,13 +11,24 @@ import java.time.Instant;
  *
  * @param dataId   valor do atributo data-id do balão. Formato antigo: {@code <fromMe>_<chatJid>_<id>},
  *                 ex.: {@code true_5598999999999@c.us_3EB0A1B2C3}. Versões novas podem trazer só o id.
- * @param text     texto exibido no balão
- * @param outgoing true se o balão foi enviado pela própria conta (lido do HTML: classe message-out)
+ * @param text     texto exibido no balão (vazio para mensagens de voz)
+ * @param outgoing true se o balão foi enviado pela própria conta
+ * @param voice    true se o balão é de mensagem de voz
+ * @param audio    arquivo de áudio baixado (ou null)
  */
-record WebMessage(String dataId, String text, boolean outgoing) {
+record WebMessage(String dataId, String text, boolean outgoing, boolean voice, AudioAttachment audio) {
 
     WebMessage(String dataId, String text) {
-        this(dataId, text, false);
+        this(dataId, text, false, false, null);
+    }
+
+    WebMessage(String dataId, String text, boolean outgoing) {
+        this(dataId, text, outgoing, false, null);
+    }
+
+    /** Cópia com um novo áudio anexado. */
+    WebMessage withAudio(AudioAttachment newAudio) {
+        return new WebMessage(dataId, text, outgoing, voice, newAudio);
     }
 
     boolean fromMe() {
@@ -46,6 +58,6 @@ record WebMessage(String dataId, String text, boolean outgoing) {
         if (number.isEmpty() && chatNumber != null) {
             number = chatNumber;
         }
-        return new IncomingMessage(dataId, chatId, number, "", text, fromMe(), Instant.now());
+        return new IncomingMessage(dataId, chatId, number, "", text, fromMe(), Instant.now(), voice, audio);
     }
 }

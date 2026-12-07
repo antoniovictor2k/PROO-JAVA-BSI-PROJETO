@@ -4,10 +4,15 @@ import br.com.assistant.bot.command.CommandRegistry;
 import br.com.assistant.bot.command.EchoCommand;
 import br.com.assistant.bot.command.HelpCommand;
 import br.com.assistant.bot.command.PingCommand;
+import br.com.assistant.bot.handler.AudioTranscriptionHandler;
+import br.com.assistant.bot.handler.CommandHandler;
+import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
 import br.com.assistant.config.AppConfig.BotSettings;
+import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.IncomingMessage;
 import br.com.assistant.messaging.MessagingGateway;
+import br.com.assistant.transcription.SpeechToText;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +40,19 @@ class BotTest {
         }
     }
 
+    /** SpeechToText falso: devolve sempre o mesmo texto. */
+    private static class FakeSpeechToText implements SpeechToText {
+        @Override
+        public String name() {
+            return "fake";
+        }
+
+        @Override
+        public String transcribe(AudioAttachment audio) {
+            return "quero minha segunda via da Equatorial";
+        }
+    }
+
     private FakeGateway gateway;
     private Bot bot;
 
@@ -46,16 +64,24 @@ class BotTest {
         commands.register(new PingCommand())
                 .register(new EchoCommand())
                 .register(new HelpCommand(commands, "/"));
-        bot = new Bot(gateway, commands, new OwnerOnlyPolicy(settings.allowedNumbers()), settings);
+        List<MessageHandler> handlers = List.of(
+                new CommandHandler(commands, "/"),
+                new AudioTranscriptionHandler(new FakeSpeechToText()));
+        bot = new Bot(gateway, handlers, new OwnerOnlyPolicy(settings.allowedNumbers()), settings);
     }
 
-    private static IncomingMessage message(String id, String number, String text, boolean fromMe) {
-        return new IncomingMessage(id, number + "@s.whatsapp.net", number, "", text, fromMe, Instant.now());
+    private static IncomingMessage text(String id, String number, String body, boolean fromMe) {
+        return new IncomingMessage(id, number + "@s.whatsapp.net", number, "", body, fromMe, Instant.now());
+    }
+
+    private static IncomingMessage voice(String id, String number, boolean fromMe, AudioAttachment audio) {
+        return new IncomingMessage(id, number + "@s.whatsapp.net", number, "", "", fromMe,
+                Instant.now(), true, audio);
     }
 
     @Test
     void answersOwnCommandOnSelfNumber() {
-        bot.onMessage(message("1", SELF, "/ping", true));
+        bot.onMessage(text("1", SELF, "/ping", true));
 
         assertEquals(1, gateway.sent.size());
         assertEquals(SELF, gateway.sent.get(0)[0]);
@@ -64,7 +90,7 @@ class BotTest {
 
     @Test
     void answersAllowedContact() {
-        bot.onMessage(message("2", FRIEND, "/eco teste", false));
+        bot.onMessage(text("2", FRIEND, "/eco teste", false));
 
         assertEquals(FRIEND, gateway.sent.get(0)[0]);
         assertEquals("🤖 teste", gateway.sent.get(0)[1]);
@@ -72,31 +98,49 @@ class BotTest {
 
     @Test
     void ignoresStranger() {
-        bot.onMessage(message("3", STRANGER, "/ping", false));
+        bot.onMessage(text("3", STRANGER, "/ping", false));
 
         assertTrue(gateway.sent.isEmpty());
     }
 
     @Test
     void ignoresPlainTextAndOwnReplies() {
-        bot.onMessage(message("4", SELF, "bom dia", true));
-        bot.onMessage(message("5", SELF, "🤖 pong 🏓 Estou online!", true));
+        bot.onMessage(text("4", SELF, "bom dia", true));
+        bot.onMessage(text("5", SELF, "🤖 pong 🏓 Estou online!", true));
 
         assertTrue(gateway.sent.isEmpty());
     }
 
     @Test
     void ignoresDuplicatedEvent() {
-        bot.onMessage(message("6", SELF, "/ping", true));
-        bot.onMessage(message("6", SELF, "/ping", true));
+        bot.onMessage(text("6", SELF, "/ping", true));
+        bot.onMessage(text("6", SELF, "/ping", true));
 
         assertEquals(1, gateway.sent.size());
     }
 
     @Test
     void explainsUnknownCommand() {
-        bot.onMessage(message("7", SELF, "/xyz", true));
+        bot.onMessage(text("7", SELF, "/xyz", true));
 
         assertTrue(gateway.sent.get(0)[1].contains("/ajuda"));
+    }
+
+    @Test
+    void transcribesVoiceMessage() {
+        AudioAttachment audio = new AudioAttachment(new byte[] {1, 2, 3}, "audio/ogg");
+
+        bot.onMessage(voice("8", SELF, true, audio));
+
+        assertEquals(1, gateway.sent.size());
+        assertEquals("🤖 Você disse: quero minha segunda via da Equatorial", gateway.sent.get(0)[1]);
+    }
+
+    @Test
+    void answersWhenAudioDownloadFailed() {
+        bot.onMessage(voice("9", SELF, true, null));
+
+        assertEquals(1, gateway.sent.size());
+        assertTrue(gateway.sent.get(0)[1].contains("Não consegui ler esse áudio"));
     }
 }

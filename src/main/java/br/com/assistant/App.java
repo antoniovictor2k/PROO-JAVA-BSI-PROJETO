@@ -5,18 +5,35 @@ import br.com.assistant.bot.command.CommandRegistry;
 import br.com.assistant.bot.command.EchoCommand;
 import br.com.assistant.bot.command.HelpCommand;
 import br.com.assistant.bot.command.PingCommand;
+import br.com.assistant.bot.handler.AudioTranscriptionHandler;
+import br.com.assistant.bot.handler.CommandHandler;
+import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
 import br.com.assistant.config.AppConfig;
-import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
-
+import br.com.assistant.config.AppConfig.TranscriptionSettings;
 import br.com.assistant.config.PhoneNumbers;
+import br.com.assistant.messaging.AudioConverter;
+import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
+import br.com.assistant.transcription.FallbackSpeechToText;
+import br.com.assistant.transcription.GeminiSpeechToText;
+import br.com.assistant.transcription.GroqSpeechToText;
+import br.com.assistant.transcription.RetryingSpeechToText;
+import br.com.assistant.transcription.SpeechToText;
+import br.com.assistant.transcription.VoskModelDownloader;
+import br.com.assistant.transcription.VoskSpeechToText;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Ponto de entrada: monta as dependências e conecta ao WhatsApp. */
 public final class App {
+
+    private static final Logger log = LoggerFactory.getLogger(App.class);
 
     private App() {
     }
@@ -26,6 +43,7 @@ public final class App {
 
         SeleniumWhatsAppClient whatsapp = new SeleniumWhatsAppClient(
                 config.browser(), config.sessionDir(), config.bot().selfNumber(), config.headless());
+        whatsapp.enableDomDump(config.debugDom());
 
         CommandRegistry commands = new CommandRegistry();
         commands.register(new PingCommand())
@@ -37,9 +55,52 @@ public final class App {
         config.bot().allowedNumbers().forEach(n -> allowed.addAll(PhoneNumbers.withNinthDigitVariants(n)));
         allowed.addAll(PhoneNumbers.withNinthDigitVariants(config.bot().selfNumber()));
 
-        Bot bot = new Bot(whatsapp, commands, new OwnerOnlyPolicy(allowed), config.bot());
+        SpeechToText speechToText = buildSpeechToText(config.transcription(), whatsapp);
+        List<MessageHandler> handlers = List.of(
+                new CommandHandler(commands, config.bot().commandPrefix()),
+                new AudioTranscriptionHandler(speechToText));
+
+        Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot());
 
         // Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado
         whatsapp.run(bot);
+    }
+
+    /**
+     * Monta o pipeline de transcrição conforme as chaves configuradas.
+     * - Gemini é o principal.
+     * - Groq, se configurado, entra depois como reserva.
+     * - Sem chaves, devolve {@code null} e o handler responde com o aviso.
+     */
+    /** Tentativas por provedor quando a falha é temporária (429 / 503 / timeout). */
+    private static final int TRANSCRIPTION_ATTEMPTS = 4;
+
+    /** Espera antes da segunda tentativa; dobra a cada rodada (1,5s, 3s, 6s). */
+    private static final java.time.Duration TRANSCRIPTION_RETRY_DELAY = java.time.Duration.ofMillis(1_500);
+
+    /** Envolve o provedor para que erros temporários do servidor não derrubem a transcrição. */
+    private static SpeechToText withRetry(SpeechToText provider) {
+        return new RetryingSpeechToText(provider, TRANSCRIPTION_ATTEMPTS, TRANSCRIPTION_RETRY_DELAY);
+    }
+
+    private static SpeechToText buildSpeechToText(TranscriptionSettings t, AudioConverter converter) {
+        List<SpeechToText> providers = new ArrayList<>();
+        if (t.geminiEnabled()) {
+            providers.add(withRetry(new GeminiSpeechToText(t.geminiApiKey(), t.geminiModel())));
+        }
+        if (t.groqEnabled()) {
+            providers.add(withRetry(new GroqSpeechToText(t.groqApiKey(), t.groqModel())));
+        }
+        // Reserva final: roda na própria máquina, sem internet e sem chave.
+        if (t.voskEnabled() && VoskModelDownloader.ensureModel(t.voskModelDir(), t.voskModelUrl())) {
+            providers.add(new VoskSpeechToText(t.voskModelDir(), converter));
+        }
+        if (providers.isEmpty()) {
+            log.warn("Transcrição desativada: sem chave de API e sem o modelo local do Vosk.");
+            return null;
+        }
+        String names = providers.stream().map(SpeechToText::name).reduce((a, b) -> a + " + " + b).orElse("");
+        log.info("Transcrição ativa: {}", names);
+        return providers.size() == 1 ? providers.get(0) : new FallbackSpeechToText(providers, t.cooldown());
     }
 }

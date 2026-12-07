@@ -45,6 +45,9 @@ final class BrowserFactory {
                 "--user-data-dir=" + profileDir.toAbsolutePath(),
                 "--window-size=1200,900",
                 "--lang=pt-BR",
+                // Permite tocar o áudio sem clique do usuário (necessário para baixar mensagens de voz)
+                "--autoplay-policy=no-user-gesture-required",
+                "--mute-audio",
                 // Evita que o site identifique o navegador como automatizado
                 "--disable-blink-features=AutomationControlled");
         options.setExperimentalOption("excludeSwitches", List.of("enable-automation"));

@@ -37,4 +37,28 @@ class WebMessageTest {
         assertEquals("123456789@lid", message.chatId());
         assertTrue(message.fromMe());
     }
+
+    @Test
+    void usesChatNumberWhenDataIdDoesNotIncludeIt() {
+        // Formato novo do WhatsApp Web: o data-id é só o código.
+        WebMessage message = new WebMessage("3EB0ABC123", "/ping", true);
+
+        IncomingMessage incoming = message.toIncomingMessage("5598999999999");
+
+        assertTrue(incoming.fromMe());
+        assertEquals("5598999999999", incoming.contactNumber());
+    }
+
+    @Test
+    void carriesVoiceAndAudioAttachment() {
+        br.com.assistant.messaging.AudioAttachment audio =
+                new br.com.assistant.messaging.AudioAttachment(new byte[] {1, 2, 3}, "audio/ogg");
+        WebMessage message = new WebMessage("ID", "", true, true, null).withAudio(audio);
+
+        IncomingMessage incoming = message.toIncomingMessage("5500000000000");
+
+        assertTrue(incoming.voice());
+        assertTrue(incoming.audio().isPresent());
+        assertEquals("audio/ogg", incoming.audio().get().mimeType());
+    }
 }

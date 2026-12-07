@@ -1,8 +1,6 @@
 package br.com.assistant.bot;
 
-import br.com.assistant.bot.command.Command;
-import br.com.assistant.bot.command.CommandInput;
-import br.com.assistant.bot.command.CommandRegistry;
+import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.AccessPolicy;
 import br.com.assistant.config.AppConfig.BotSettings;
 import br.com.assistant.messaging.IncomingMessage;
@@ -11,66 +9,70 @@ import br.com.assistant.messaging.MessagingGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
+
 /**
- * Núcleo do bot: recebe mensagens, identifica o comando e envia a resposta.
+ * Núcleo do bot: recebe mensagens e repassa à cadeia de handlers.
  *
- * Fluxo: mensagem -> é comando? -> é duplicada? -> tem permissão? -> executa -> responde.
+ * Fluxo: duplicada? -> tem permissão? -> primeiro handler que aceita trata -> responde.
+ * Os handlers são percorridos em ordem (Chain of Responsibility).
  */
 public class Bot implements MessageListener {
 
     private static final Logger log = LoggerFactory.getLogger(Bot.class);
 
     private final MessagingGateway gateway;
-    private final CommandRegistry commands;
+    private final List<MessageHandler> handlers;
     private final AccessPolicy accessPolicy;
     private final BotSettings settings;
     private final RecentMessageIds processedIds = new RecentMessageIds(500);
 
-    public Bot(MessagingGateway gateway, CommandRegistry commands,
+    public Bot(MessagingGateway gateway, List<MessageHandler> handlers,
                AccessPolicy accessPolicy, BotSettings settings) {
         this.gateway = gateway;
-        this.commands = commands;
+        this.handlers = List.copyOf(handlers);
         this.accessPolicy = accessPolicy;
         this.settings = settings;
     }
 
     @Override
     public void onMessage(IncomingMessage message) {
-        // Só reage a comandos. As respostas do bot nunca começam com o prefixo,
-        // o que evita o bot responder a si mesmo em loop.
-        if (!isCommand(message)) {
-            return;
+        MessageHandler handler = pickHandler(message);
+        if (handler == null) {
+            return; // nenhum handler reconheceu a mensagem (ex.: texto comum do dia a dia)
         }
         if (!processedIds.add(message.id())) {
             log.debug("Mensagem {} já processada, ignorando", message.id());
             return;
         }
         if (!accessPolicy.isAllowed(message)) {
-            log.info("Comando ignorado: número {} não autorizado", message.contactNumber());
+            log.info("Mensagem ignorada: número {} não autorizado", message.contactNumber());
             return;
         }
 
-        CommandInput input = CommandInput.parse(message.text(), settings.commandPrefix());
-        log.info("Comando recebido: /{} {}", input.name(), input.rawArgs());
-
-        String reply = commands.find(input.name())
-                .map(command -> execute(command, input))
-                .orElse("Não conheci o comando \"" + input.name() + "\". Envie "
-                        + settings.commandPrefix() + "ajuda para ver a lista.");
-
+        String reply = runHandler(handler, message);
+        if (reply == null || reply.isEmpty()) {
+            return;
+        }
         gateway.sendText(replyTarget(message), format(reply));
     }
 
-    private boolean isCommand(IncomingMessage message) {
-        return message.hasText() && message.text().strip().startsWith(settings.commandPrefix());
+    private MessageHandler pickHandler(IncomingMessage message) {
+        for (MessageHandler handler : handlers) {
+            if (handler.canHandle(message)) {
+                return handler;
+            }
+        }
+        return null;
     }
 
-    private static String execute(Command command, CommandInput input) {
+    private static String runHandler(MessageHandler handler, IncomingMessage message) {
         try {
-            return command.execute(input);
+            return handler.handle(message);
         } catch (RuntimeException e) {
-            log.error("Falha ao executar o comando {}", command.name(), e);
-            return "Desculpe, algo deu errado ao executar esse comando.";
+            log.error("Falha no handler {} ao tratar a mensagem {}",
+                    handler.getClass().getSimpleName(), message.id(), e);
+            return "Desculpe, algo deu errado ao tratar essa mensagem.";
         }
     }
 

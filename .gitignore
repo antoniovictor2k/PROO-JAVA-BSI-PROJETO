@@ -22,3 +22,6 @@ session/
 # Arquivos de log
 *.log
 
+
+# Modelo de voz do Vosk (~31 MB), baixado na primeira execucao
+models/

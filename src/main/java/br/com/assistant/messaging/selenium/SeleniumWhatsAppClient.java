@@ -1,6 +1,9 @@
 package br.com.assistant.messaging.selenium;
 
 import br.com.assistant.config.Browser;
+import br.com.assistant.messaging.AudioAttachment;
+import br.com.assistant.messaging.AudioConversionException;
+import br.com.assistant.messaging.AudioConverter;
 import br.com.assistant.messaging.MessageListener;
 import br.com.assistant.messaging.MessagingException;
 import br.com.assistant.messaging.MessagingGateway;
@@ -10,6 +13,9 @@ import org.openqa.selenium.WebDriverException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,7 +34,7 @@ import java.util.function.Function;
  * abre a conversa com o próprio número -> lê as mensagens novas a cada segundo ->
  * entrega ao listener -> responde digitando na caixa de mensagem.
  */
-public class SeleniumWhatsAppClient implements MessagingGateway {
+public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter {
 
     private static final Logger log = LoggerFactory.getLogger(SeleniumWhatsAppClient.class);
 
@@ -36,14 +42,18 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
     private static final Duration LOGIN_TIMEOUT = Duration.ofMinutes(5);
     private static final int MESSAGES_PER_READ = 30;
     private static final int MAX_SEEN_IDS = 1_000;
-    private static final Duration HISTORY_LOAD_TIMEOUT = Duration.ofSeconds(15);
-    private static final int STABLE_READS_REQUIRED = 3;
+    private static final Duration HISTORY_LOAD_TIMEOUT = Duration.ofSeconds(30);
+    private static final int STABLE_READS_REQUIRED = 5;
+    private static final Duration AUDIO_DOWNLOAD_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration AUDIO_CONVERT_TIMEOUT = Duration.ofSeconds(60);
 
     private final Browser browser;
     private final Path sessionDir;
     private final String selfNumber;
     private final Function<WebDriver, WhatsAppWebPage> pageFactory;
     private final boolean headless;
+    private boolean domDumpEnabled;
+    private String lastReadError;
 
     // IDs já processados (os mais antigos são descartados ao passar do limite)
     private final Set<String> seenIds = Collections.newSetFromMap(new LinkedHashMap<>() {
@@ -80,6 +90,11 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
         this.pageFactory = pageFactory;
     }
 
+    /** Liga o modo diagnóstico: grava o HTML da conversa em session/dom-dump.html. */
+    public void enableDomDump(boolean enabled) {
+        this.domDumpEnabled = enabled;
+    }
+
     /**
      * Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado (Ctrl+C)
      * ou o navegador ser fechado.
@@ -95,7 +110,10 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
             page.open();
             waitForLogin();
             openSelfChat();
+            loadSeenIds();
             markCurrentMessagesAsSeen();
+            saveSeenIds();
+            dumpDomIfEnabled();
             log.info("Bot pronto! Mande /ping na conversa com você mesmo.");
             pollMessages(listener);
         } finally {
@@ -115,6 +133,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
             page.send(text);
             log.info("Mensagem enviada para {}", toNumber);
         } catch (WebDriverException e) {
+            log.error("Falha ao enviar mensagem para {}: {}", toNumber, firstLine(e.getMessage()));
             throw new MessagingException("Falha ao enviar mensagem para " + toNumber, e);
         } finally {
             if (!selfNumber.equals(openChatNumber)) {
@@ -150,6 +169,49 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
     private void openChat(String number) {
         page.openChat(number);
         openChatNumber = number;
+        // O gancho precisa estar ativo antes de a página criar o blob do áudio.
+        try {
+            page.installBlobHook();
+        } catch (WebDriverException e) {
+            log.debug("Não foi possível instalar o gancho de blobs: {}", firstLine(e.getMessage()));
+        }
+    }
+
+    /** Arquivo onde ficam os IDs já respondidos, para não repetir nada entre execuções. */
+    private Path seenIdsFile() {
+        return sessionDir.resolve("seen-ids.txt");
+    }
+
+    /**
+     * Relê o que já foi respondido em execuções anteriores.
+     *
+     * Só esperar o histórico carregar não basta: numa conversa grande ele pode demorar mais do
+     * que o tempo limite, e as mensagens antigas acabariam respondidas de novo. Gravar os IDs
+     * em disco fecha essa brecha de vez.
+     */
+    private void loadSeenIds() {
+        Path file = seenIdsFile();
+        if (!Files.exists(file)) {
+            return;
+        }
+        try {
+            List<String> ids = Files.readAllLines(file, StandardCharsets.UTF_8);
+            ids.stream().map(String::strip).filter(id -> !id.isEmpty()).forEach(seenIds::add);
+            log.debug("{} mensagens já respondidas em execuções anteriores", seenIds.size());
+        } catch (IOException e) {
+            log.warn("Não consegui ler {}: {}", file, e.getMessage());
+        }
+    }
+
+    /** Grava os IDs já respondidos (os mais recentes) para a próxima execução. */
+    private void saveSeenIds() {
+        Path file = seenIdsFile();
+        try {
+            Files.createDirectories(sessionDir);
+            Files.write(file, seenIds, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            log.warn("Não consegui gravar {}: {}", file, e.getMessage());
+        }
     }
 
     /** Mensagens que já estavam na conversa ao iniciar não são tratadas como comandos novos. */
@@ -172,7 +234,8 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
             previous = current;
             sleep(POLL_INTERVAL);
         }
-        log.debug("{} mensagens antigas ignoradas", seenIds.size());
+        log.info("{} mensagens antigas ignoradas (só respondo o que chegar a partir de agora)",
+                seenIds.size());
     }
 
     private List<String> readIdsSafely() {
@@ -186,19 +249,68 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
     private void pollMessages(MessageListener listener) {
         while (!Thread.currentThread().isInterrupted()) {
             try {
+                boolean hasNew = false;
                 for (WebMessage message : page.readLastMessages(MESSAGES_PER_READ)) {
                     if (seenIds.add(message.dataId())) {
-                        deliver(message, openChatNumber, listener);
+                        hasNew = true;
+                        log.info("Mensagem nova: data-id={} fromMe={} voz={} texto=\"{}\"",
+                                message.dataId(), message.fromMe(), message.voice(), message.text());
+                        WebMessage toDeliver = message.voice()
+                                ? attachAudio(message)
+                                : message;
+                        deliver(toDeliver, openChatNumber, listener);
                     }
                 }
+                if (hasNew) {
+                    saveSeenIds();
+                    dumpDomIfEnabled();
+                }
+                lastReadError = null;
             } catch (NoSuchSessionException e) {
                 log.error("O navegador foi fechado. Encerrando o bot.");
                 return;
             } catch (WebDriverException e) {
-                // A página pode estar se atualizando; tenta de novo no próximo ciclo
-                log.debug("Falha temporária ao ler mensagens: {}", e.getMessage());
+                // A página pode estar se atualizando; tenta de novo no próximo ciclo.
+                // Só registra quando o erro muda, para não repetir a mesma linha a cada segundo.
+                String error = firstLine(e.getMessage());
+                if (!error.equals(lastReadError)) {
+                    log.warn("Falha ao ler mensagens (tentando de novo): {}", error);
+                    lastReadError = error;
+                }
             }
             sleep(POLL_INTERVAL);
+        }
+    }
+
+    /**
+     * Converte o áudio para WAV 16 kHz mono usando a Web Audio API do navegador já aberto.
+     * O WhatsApp manda OGG/Opus, que o Java não decodifica sozinho.
+     */
+    @Override
+    public AudioAttachment toWav16kMono(AudioAttachment source) {
+        if (page == null) {
+            throw new AudioConversionException("WhatsApp Web ainda não foi aberto");
+        }
+        AudioAttachment wav = page.convertToWav(source, AUDIO_CONVERT_TIMEOUT);
+        log.debug("Áudio convertido: {} bytes ({}) -> {} bytes (WAV 16 kHz mono)",
+                source.data().length, source.mimeType(), wav.data().length);
+        return wav;
+    }
+
+    /** Tenta baixar o áudio do balão; em caso de falha, registra o motivo e devolve a mensagem sem anexo. */
+    private WebMessage attachAudio(WebMessage message) {
+        try {
+            WhatsAppWebPage.AudioDownload download = page.downloadAudio(message.dataId(), AUDIO_DOWNLOAD_TIMEOUT);
+            if (download.succeeded()) {
+                log.info("Áudio baixado: data-id={} {} bytes ({})",
+                        message.dataId(), download.audio().data().length, download.audio().mimeType());
+                return message.withAudio(download.audio());
+            }
+            log.warn("Não consegui baixar o áudio {}: {}", message.dataId(), download.error());
+            return message;
+        } catch (WebDriverException e) {
+            log.warn("Falha ao baixar o áudio {}: {}", message.dataId(), firstLine(e.getMessage()));
+            return message;
         }
     }
 
@@ -208,6 +320,30 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
         } catch (RuntimeException e) {
             log.error("Erro ao processar mensagem {}", message.dataId(), e);
         }
+    }
+
+    /** No modo diagnóstico, grava o HTML dos últimos 3 balões e do rodapé em session/dom-dump.html. */
+    private void dumpDomIfEnabled() {
+        if (!domDumpEnabled) {
+            return;
+        }
+        Path file = sessionDir.resolve("dom-dump.html");
+        try {
+            Files.createDirectories(sessionDir);
+            Files.writeString(file, page.dumpConversationHtml(3), StandardCharsets.UTF_8);
+            log.info("Diagnóstico: HTML da conversa gravado em {}", file.toAbsolutePath());
+        } catch (IOException | WebDriverException e) {
+            log.warn("Diagnóstico: não foi possível gravar {}: {}", file, firstLine(e.getMessage()));
+        }
+    }
+
+    /** Primeira linha da mensagem de erro (as do Selenium são muito longas). */
+    private static String firstLine(String message) {
+        if (message == null) {
+            return "(sem detalhes)";
+        }
+        int end = message.indexOf('\n');
+        return end >= 0 ? message.substring(0, end) : message;
     }
 
     private synchronized void close() {

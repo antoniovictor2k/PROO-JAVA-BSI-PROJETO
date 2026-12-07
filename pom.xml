@@ -19,6 +19,8 @@
         <junit.version>5.11.4</junit.version>
         <selenium.version>4.54.0</selenium.version>
         <zxing.version>3.5.3</zxing.version>
+        <jackson.version>2.18.2</jackson.version>
+        <vosk.version>0.3.45</vosk.version>
         <main.class>br.com.assistant.App</main.class>
     </properties>
 
@@ -35,6 +37,20 @@
             <groupId>com.google.zxing</groupId>
             <artifactId>core</artifactId>
             <version>${zxing.version}</version>
+        </dependency>
+
+        <!-- JSON (APIs de transcrição) -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson.version}</version>
+        </dependency>
+
+        <!-- Transcricao offline (roda na propria maquina, sem internet) -->
+        <dependency>
+            <groupId>com.alphacephei</groupId>
+            <artifactId>vosk</artifactId>
+            <version>${vosk.version}</version>
         </dependency>
 
         <!-- Logs -->
