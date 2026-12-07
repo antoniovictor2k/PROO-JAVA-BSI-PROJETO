@@ -16,8 +16,9 @@ import java.util.stream.Collectors;
  * @param sessionDir pasta onde a sessão do WhatsApp (perfil do navegador) fica salva
  * @param browser    navegador controlado pelo Selenium
  * @param bot        regras de funcionamento do bot
+ * @param headless   true para rodar o navegador sem janela (só pelo terminal)
  */
-public record AppConfig(Path sessionDir, Browser browser, BotSettings bot) {
+public record AppConfig(Path sessionDir, Browser browser, BotSettings bot, boolean headless) {
 
     /** Regras de funcionamento do bot. */
     public record BotSettings(String commandPrefix, String replyPrefix,
@@ -49,7 +50,9 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot) {
                 PhoneNumbers.digitsOnly(required(props, "bot.self-number")),
                 parseNumbers(props.getProperty("bot.allowed-numbers", "")));
 
-        return new AppConfig(sessionDir, browser, bot);
+        boolean headless = Boolean.parseBoolean(props.getProperty("whatsapp.headless", "false").trim());
+
+        return new AppConfig(sessionDir, browser, bot, headless);
     }
 
     private static String required(Properties props, String key) {

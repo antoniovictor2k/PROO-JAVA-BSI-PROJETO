@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -35,11 +36,14 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
     private static final Duration LOGIN_TIMEOUT = Duration.ofMinutes(5);
     private static final int MESSAGES_PER_READ = 30;
     private static final int MAX_SEEN_IDS = 1_000;
+    private static final Duration HISTORY_LOAD_TIMEOUT = Duration.ofSeconds(15);
+    private static final int STABLE_READS_REQUIRED = 3;
 
     private final Browser browser;
     private final Path sessionDir;
     private final String selfNumber;
     private final Function<WebDriver, WhatsAppWebPage> pageFactory;
+    private final boolean headless;
 
     // IDs já processados (os mais antigos são descartados ao passar do limite)
     private final Set<String> seenIds = Collections.newSetFromMap(new LinkedHashMap<>() {
@@ -54,12 +58,22 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
     private String openChatNumber;
 
     public SeleniumWhatsAppClient(Browser browser, Path sessionDir, String selfNumber) {
-        this(browser, sessionDir, selfNumber, WhatsAppWebPage::new);
+        this(browser, sessionDir, selfNumber, false);
+    }
+
+    public SeleniumWhatsAppClient(Browser browser, Path sessionDir, String selfNumber, boolean headless) {
+        this(browser, sessionDir, selfNumber, WhatsAppWebPage::new, headless);
     }
 
     /** Permite trocar a página (usado nos testes com uma página falsa). */
     SeleniumWhatsAppClient(Browser browser, Path sessionDir, String selfNumber,
                            Function<WebDriver, WhatsAppWebPage> pageFactory) {
+        this(browser, sessionDir, selfNumber, pageFactory, false);
+    }
+
+    SeleniumWhatsAppClient(Browser browser, Path sessionDir, String selfNumber,
+                           Function<WebDriver, WhatsAppWebPage> pageFactory, boolean headless) {
+        this.headless = headless;
         this.browser = browser;
         this.sessionDir = sessionDir;
         this.selfNumber = selfNumber;
@@ -73,7 +87,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
     public void run(MessageListener listener) {
         Path profileDir = sessionDir.resolve(browser.name().toLowerCase(Locale.ROOT));
         log.info("Abrindo o {} (perfil em {})...", browser, profileDir.toAbsolutePath());
-        driver = BrowserFactory.create(browser, profileDir);
+        driver = BrowserFactory.create(browser, profileDir, headless);
         Runtime.getRuntime().addShutdownHook(new Thread(this::close));
 
         try {
@@ -140,7 +154,33 @@ public class SeleniumWhatsAppClient implements MessagingGateway {
 
     /** Mensagens que já estavam na conversa ao iniciar não são tratadas como comandos novos. */
     private void markCurrentMessagesAsSeen() {
-        page.readLastMessages(MESSAGES_PER_READ).forEach(message -> seenIds.add(message.dataId()));
+        // O histórico da conversa carrega aos poucos depois que a página abre.
+        // Espera a lista de mensagens parar de mudar (ou o tempo limite) antes de marcar tudo como visto.
+        Instant deadline = Instant.now().plus(HISTORY_LOAD_TIMEOUT);
+        List<String> previous = List.of();
+        int stableReads = 0;
+        while (Instant.now().isBefore(deadline)) {
+            List<String> current = readIdsSafely();
+            current.forEach(seenIds::add);
+            if (!current.isEmpty() && current.equals(previous)) {
+                if (++stableReads >= STABLE_READS_REQUIRED) {
+                    break;
+                }
+            } else {
+                stableReads = 0;
+            }
+            previous = current;
+            sleep(POLL_INTERVAL);
+        }
+        log.debug("{} mensagens antigas ignoradas", seenIds.size());
+    }
+
+    private List<String> readIdsSafely() {
+        try {
+            return page.readLastMessages(MESSAGES_PER_READ).stream().map(WebMessage::dataId).toList();
+        } catch (WebDriverException e) {
+            return List.of();
+        }
     }
 
     private void pollMessages(MessageListener listener) {

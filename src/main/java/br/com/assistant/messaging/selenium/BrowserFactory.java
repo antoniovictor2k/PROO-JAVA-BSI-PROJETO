@@ -23,15 +23,24 @@ final class BrowserFactory {
     /**
      * @param browser    navegador escolhido no config.properties
      * @param profileDir pasta do perfil: guarda o login do WhatsApp Web entre execuções
+     * @param headless   true para rodar sem abrir janela
      */
-    static WebDriver create(Browser browser, Path profileDir) {
+    static WebDriver create(Browser browser, Path profileDir, boolean headless) {
         return switch (browser) {
-            case CHROME -> new ChromeDriver(configure(new ChromeOptions(), profileDir));
-            case EDGE -> new EdgeDriver(configure(new EdgeOptions(), profileDir));
+            case CHROME -> new ChromeDriver(configure(new ChromeOptions(), profileDir, headless));
+            case EDGE -> new EdgeDriver(configure(new EdgeOptions(), profileDir, headless));
         };
     }
 
-    private static <T extends ChromiumOptions<?>> T configure(T options, Path profileDir) {
+    // O WhatsApp Web recusa navegadores "HeadlessChrome"; usamos o identificador de um Chrome comum.
+    private static final String DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private static <T extends ChromiumOptions<?>> T configure(T options, Path profileDir, boolean headless) {
+        if (headless) {
+            options.addArguments("--headless=new", "--user-agent=" + DESKTOP_USER_AGENT);
+        }
         options.addArguments(
                 "--user-data-dir=" + profileDir.toAbsolutePath(),
                 "--window-size=1200,900",

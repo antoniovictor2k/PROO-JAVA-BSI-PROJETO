@@ -25,7 +25,7 @@ public final class App {
         AppConfig config = AppConfig.load(Path.of("config.properties"));
 
         SeleniumWhatsAppClient whatsapp = new SeleniumWhatsAppClient(
-                config.browser(), config.sessionDir(), config.bot().selfNumber());
+                config.browser(), config.sessionDir(), config.bot().selfNumber(), config.headless());
 
         CommandRegistry commands = new CommandRegistry();
         commands.register(new PingCommand())
