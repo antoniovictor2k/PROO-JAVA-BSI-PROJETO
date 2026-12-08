@@ -12,6 +12,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Núcleo do bot: recebe mensagens e repassa à cadeia de handlers.
@@ -68,24 +70,37 @@ public class Bot implements MessageListener {
             return;
         }
 
+        long started = System.nanoTime();
         String reply = runHandler(handler, message);
         if (reply == null || reply.isEmpty()) {
             return;
         }
+        log.info("Resposta pronta em {} ms", (System.nanoTime() - started) / 1_000_000);
+
+        // A voz já começa a ser gerada enquanto o texto é digitado: o áudio sai logo depois.
+        CompletableFuture<AudioAttachment> audio = startSpeaking(reply);
         String target = replyTarget(message);
         String formatted = format(reply);
         sentTexts.add(normalize(formatted));
         gateway.sendText(target, formatted);
-        speak(target, reply);
+        sendSpoken(target, audio);
     }
 
     private boolean isOwnReply(String text) {
         return sentTexts.contains(normalize(text));
     }
 
-    /** O WhatsApp devolve o texto com espaços e quebras de linha arrumados de outro jeito. */
+    /**
+     * O WhatsApp devolve o texto com espaços e quebras de linha arrumados de outro jeito, e
+     * sem os asteriscos e sublinhados, que viram negrito e itálico na tela.
+     */
     private static String normalize(String text) {
-        return text.replaceAll("\\s+", " ").strip();
+        return text.replaceAll("[*_~]", "").replaceAll("\\s+", " ").strip();
+    }
+
+    /** Texto como deve ser falado: sem as marcas de negrito e itálico do WhatsApp. */
+    static String spoken(String reply) {
+        return reply.replaceAll("[*_~]", "").replaceAll("[ \\t]+", " ").strip();
     }
 
     /**
@@ -95,13 +110,23 @@ public class Bot implements MessageListener {
      * Se a síntese ou o envio falharem, a resposta escrita já foi entregue: anota o motivo
      * e segue, em vez de transformar um extra em erro para quem mandou a mensagem.
      */
-    private void speak(String target, String reply) {
+    private CompletableFuture<AudioAttachment> startSpeaking(String reply) {
         if (voice == null) {
+            return null;
+        }
+        String text = spoken(reply);
+        return CompletableFuture.supplyAsync(() -> voice.synthesize(text));
+    }
+
+    private void sendSpoken(String target, CompletableFuture<AudioAttachment> pending) {
+        if (pending == null) {
             return;
         }
         try {
-            AudioAttachment audio = voice.synthesize(reply);
-            gateway.sendAudio(target, audio);
+            gateway.sendAudio(target, pending.join());
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            log.warn("Não consegui responder em áudio pela voz {}: {}", voice.name(), cause.getMessage());
         } catch (RuntimeException e) {
             log.warn("Não consegui responder em áudio pela voz {}: {}", voice.name(), e.getMessage());
         }
@@ -134,8 +159,13 @@ public class Bot implements MessageListener {
         return message.fromMe() ? settings.selfNumber() : message.contactNumber();
     }
 
+    /** Prefixo na frente e, embaixo, a assinatura em itálico. */
     private String format(String reply) {
         String prefix = settings.replyPrefix();
-        return prefix.isEmpty() ? reply : prefix + " " + reply;
+        String text = prefix.isEmpty() ? reply : prefix + " " + reply;
+        String signature = settings.signature();
+        return signature == null || signature.isBlank()
+                ? text
+                : text + "\n\n_- " + signature.strip() + " -_";
     }
 }

@@ -66,9 +66,20 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
         }
     }
 
-    /** Regras de funcionamento do bot. */
+    /**
+     * Regras de funcionamento do bot.
+     *
+     * @param signature assinatura em itálico no fim das respostas; vazia não assina
+     */
     public record BotSettings(String commandPrefix, String replyPrefix,
-                              String selfNumber, Set<String> allowedNumbers) { }
+                              String selfNumber, Set<String> allowedNumbers, String signature) {
+
+        /** Sem assinatura. */
+        public BotSettings(String commandPrefix, String replyPrefix, String selfNumber,
+                           Set<String> allowedNumbers) {
+            this(commandPrefix, replyPrefix, selfNumber, allowedNumbers, "");
+        }
+    }
 
     /**
      * Configuração da transcrição de áudio.
@@ -130,7 +141,8 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                 props.getProperty("bot.command-prefix", "/").trim(),
                 props.getProperty("bot.reply-prefix", "").trim(),
                 PhoneNumbers.digitsOnly(required(props, "bot.self-number")),
-                parseNumbers(props.getProperty("bot.allowed-numbers", "")));
+                parseNumbers(props.getProperty("bot.allowed-numbers", "")),
+                props.getProperty("bot.signature", "Assistente Tonhão").trim());
 
         boolean headless = Boolean.parseBoolean(props.getProperty("whatsapp.headless", "false").trim());
         boolean debugDom = Boolean.parseBoolean(props.getProperty("bot.debug-dom", "false").trim());

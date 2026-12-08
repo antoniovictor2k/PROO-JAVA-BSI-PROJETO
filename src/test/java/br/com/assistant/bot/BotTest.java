@@ -270,6 +270,29 @@ class BotTest {
     }
 
     @Test
+    void signsTheReplyInItalicsButDoesNotSpeakTheSignature() {
+        List<String> spoken = new ArrayList<>();
+        BotSettings signed = new BotSettings("/", "🤖", SELF, Set.of(FRIEND), "Assistente Tonhão");
+        new Bot(gateway, handlers, new OwnerOnlyPolicy(signed.allowedNumbers()), signed,
+                new FakeVoice(false, spoken)).onMessage(text("25", FRIEND, "/eco *olá*", false));
+
+        assertEquals("🤖 *olá*\n\n_- Assistente Tonhão -_", gateway.sent.get(0)[1]);
+        assertEquals(List.of("olá"), spoken);
+    }
+
+    @Test
+    void doesNotAnswerItsOwnFormattedReplyReadBack() {
+        BotSettings signed = new BotSettings("/", "", SELF, Set.of(FRIEND), "Assistente Tonhão");
+        Bot signedBot = new Bot(gateway, handlers, new OwnerOnlyPolicy(signed.allowedNumbers()), signed);
+        signedBot.onMessage(text("26", SELF, "/eco *oi*", true));
+
+        // Na tela o WhatsApp mostra o negrito e o itálico sem os asteriscos e sublinhados.
+        signedBot.onMessage(text("27", SELF, "oi\n- Assistente Tonhão -", true));
+
+        assertEquals(1, gateway.sent.size());
+    }
+
+    @Test
     void commandsStillWorkNextToTheConversation() {
         conversingBot("🤖").onMessage(text("24", SELF, "/ping", true));
 

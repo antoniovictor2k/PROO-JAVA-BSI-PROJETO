@@ -26,6 +26,11 @@ public class ShortenedTextToSpeech implements TextToSpeech {
         this.maxChars = maxChars;
     }
 
+    /** Voz que este decorador envolve. */
+    public TextToSpeech delegate() {
+        return delegate;
+    }
+
     @Override
     public String name() {
         return delegate.name();

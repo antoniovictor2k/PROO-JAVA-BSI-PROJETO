@@ -20,7 +20,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -47,6 +50,13 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
     private static final int STABLE_READS_REQUIRED = 5;
     private static final Duration AUDIO_DOWNLOAD_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration AUDIO_CONVERT_TIMEOUT = Duration.ofSeconds(60);
+    /** Por quanto tempo um áudio enviado pode reaparecer com outro id. */
+    private static final Duration OWN_AUDIO_WINDOW = Duration.ofMinutes(2);
+
+    /** Áudio enviado pelo bot: os ids que o balão tinha logo depois do envio. */
+    private record OwnAudio(Set<String> ids, Instant sentAt) { }
+
+    private final Deque<OwnAudio> ownAudios = new ArrayDeque<>();
     /** Taxa do Opus gerado: 32 kbit/s deixa a voz limpa e o arquivo pequeno. */
     private static final int OPUS_BITRATE = 32_000;
 
@@ -117,6 +127,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             markCurrentMessagesAsSeen();
             saveSeenIds();
             dumpDomIfEnabled();
+            runReadyTask();
             log.info("Bot pronto! Mande /ping na conversa com você mesmo.");
             pollMessages(listener);
         } finally {
@@ -151,6 +162,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             throw new MessagingException("WhatsApp Web ainda não foi aberto");
         }
         Path file = null;
+        Instant started = Instant.now();
         try {
             file = writeToDisk(playable(audio));
             if (!toNumber.equals(openChatNumber)) {
@@ -161,8 +173,13 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             // e seria transcrito e respondido, em loop. Marcar como visto corta isso na raiz.
             seenIds.addAll(created);
             saveSeenIds();
-            log.info("Áudio enviado para {} ({} bytes, {})", toNumber, audio.data().length, audio.baseMimeType());
+            ownAudios.add(new OwnAudio(Set.copyOf(created), Instant.now()));
+            log.info("Áudio enviado para {} ({} bytes, {}) em {} ms", toNumber, audio.data().length,
+                    audio.baseMimeType(), Duration.between(started, Instant.now()).toMillis());
         } catch (WebDriverException e) {
+            // O áudio pode ter saído mesmo com o erro: sem saber o id, o próximo áudio "meu"
+            // que aparecer logo em seguida é tratado como dele.
+            ownAudios.add(new OwnAudio(Set.of(), Instant.now()));
             log.error("Falha ao enviar áudio para {}: {}", toNumber, firstLine(e.getMessage()));
             throw new MessagingException("Falha ao enviar áudio para " + toNumber, e);
         } finally {
@@ -185,14 +202,74 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         if (!"audio/wav".equals(type) && !"audio/x-wav".equals(type)) {
             return audio;
         }
+        // A mesma fala gera sempre o mesmo WAV: a conversão fica guardada em disco e as falas
+        // fixas do roteiro (boas-vindas, despedida...) saem prontas, sem passar pelo navegador.
+        Path cached = sessionDir.resolve("audio-cache").resolve(sha256(audio.data()) + ".ogg");
+        try {
+            if (Files.isRegularFile(cached)) {
+                return new AudioAttachment(Files.readAllBytes(cached), "audio/ogg; codecs=opus");
+            }
+        } catch (IOException e) {
+            log.debug("Não consegui ler o áudio pronto {}", cached);
+        }
         try {
             List<byte[]> packets = page.encodeOpus(audio, OPUS_BITRATE, AUDIO_CONVERT_TIMEOUT);
             byte[] ogg = OggOpusWriter.write(packets, 1);
             log.debug("Áudio convertido para OGG/Opus: {} bytes (WAV) -> {} bytes", audio.data().length, ogg.length);
+            try {
+                Files.createDirectories(cached.getParent());
+                Files.write(cached, ogg);
+            } catch (IOException e) {
+                log.debug("Não consegui guardar o áudio pronto {}", cached);
+            }
             return new AudioAttachment(ogg, "audio/ogg; codecs=opus");
         } catch (AudioConversionException | IllegalArgumentException e) {
             log.warn("Não consegui converter o áudio para OGG ({}); vai como documento WAV", e.getMessage());
             return audio;
+        }
+    }
+
+    /** Tarefa que roda uma vez, quando o WhatsApp Web está aberto e antes de ler mensagens. */
+    private Runnable readyTask;
+
+    /** Agenda uma tarefa para quando a página estiver pronta (ex.: preparar os áudios fixos). */
+    public void whenReady(Runnable task) {
+        this.readyTask = task;
+    }
+
+    private void runReadyTask() {
+        if (readyTask == null) {
+            return;
+        }
+        try {
+            readyTask.run();
+        } catch (RuntimeException e) {
+            log.warn("Falha na preparação inicial: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Converte de antemão os áudios para o formato do WhatsApp e guarda o resultado, para a
+     * resposta sair sem esperar a conversão.
+     *
+     * @return quantos ficaram prontos
+     */
+    public int prepareAudios(java.util.Collection<AudioAttachment> audios) {
+        int ready = 0;
+        for (AudioAttachment audio : audios) {
+            if ("audio/ogg".equals(playable(audio).baseMimeType())) {
+                ready++;
+            }
+        }
+        return ready;
+    }
+
+    private static String sha256(byte[] data) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(data), 0, 16);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -332,9 +409,16 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         while (!Thread.currentThread().isInterrupted()) {
             try {
                 boolean hasNew = false;
-                for (WebMessage message : page.readLastMessages(MESSAGES_PER_READ)) {
+                List<WebMessage> messages = page.readLastMessages(MESSAGES_PER_READ);
+                Set<String> currentIds = new HashSet<>();
+                messages.forEach(m -> currentIds.add(m.dataId()));
+                for (WebMessage message : messages) {
                     if (seenIds.add(message.dataId())) {
                         hasNew = true;
+                        if (message.voice() && isOwnAudioEcho(currentIds)) {
+                            log.info("Ignorando o próprio áudio do bot: data-id={}", message.dataId());
+                            continue;
+                        }
                         log.info("Mensagem nova: data-id={} fromMe={} voz={} texto=\"{}\"",
                                 message.dataId(), message.fromMe(), message.voice(), message.text());
                         WebMessage toDeliver = message.voice()
@@ -362,6 +446,26 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             }
             sleep(POLL_INTERVAL);
         }
+    }
+
+    /**
+     * true se o balão de voz novo é, na verdade, um áudio que o bot acabou de mandar.
+     *
+     * O WhatsApp Web troca o {@code data-id} do balão quando o envio termina: o id anotado
+     * no envio some da conversa e aparece outro, que pareceria uma mensagem de voz nova. Se
+     * algum envio recente teve o id sumido (ou não teve id reconhecido), o balão novo é dele.
+     */
+    private boolean isOwnAudioEcho(Set<String> currentIds) {
+        Instant now = Instant.now();
+        ownAudios.removeIf(sent -> sent.sentAt().plus(OWN_AUDIO_WINDOW).isBefore(now));
+        for (var it = ownAudios.iterator(); it.hasNext(); ) {
+            OwnAudio sent = it.next();
+            if (sent.ids().stream().noneMatch(currentIds::contains)) {
+                it.remove();
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

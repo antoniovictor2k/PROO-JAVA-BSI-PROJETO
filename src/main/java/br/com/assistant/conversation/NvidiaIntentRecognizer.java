@@ -47,6 +47,8 @@ public class NvidiaIntentRecognizer implements IntentRecognizer {
             DENY (não, está errado), CANCEL (cancela, deixa pra lá), \
             GOODBYE (tchau, obrigado e mais nada), PROVIDE_DATA (só informa um dado, como CPF \
             ou nome da empresa), UNKNOWN (não tem a ver com nada disso).
+            Se a mensagem cumprimenta e também pede algo ("oi, quero a segunda via"), \
+            a intenção é o pedido, não o cumprimento.
             Ponto da conversa: %s.
             Responda SÓ com JSON, sem explicação:
             {"intent":"...","company":"nome da lista ou null","cpf":"só dígitos ou null","corrected":"frase corrigida"}

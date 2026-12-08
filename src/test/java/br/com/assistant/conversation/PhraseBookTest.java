@@ -45,6 +45,16 @@ class PhraseBookTest {
     }
 
     @Test
+    void fixedPhrasesAreTheOnesWithoutChangingData() {
+        var fixed = PhraseBook.fixedPhrases();
+
+        assertTrue(fixed.contains("Olá de novo! Pode falar, tô te ouvindo."));
+        assertTrue(fixed.contains("Oi! Que bom te ver de novo. Em que posso ajudar hoje?"));
+        assertTrue(fixed.stream().noneMatch(p -> p.contains("{")));
+        assertTrue(fixed.stream().noneMatch(p -> p.contains("vencimento")), "resultado muda a cada pedido");
+    }
+
+    @Test
     void leavesNoBracesBehind() {
         PhraseBook book = new PhraseBook(new Random(3));
         for (Moment moment : Moment.values()) {

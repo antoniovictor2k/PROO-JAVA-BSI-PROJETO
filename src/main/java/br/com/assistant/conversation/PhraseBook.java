@@ -99,6 +99,23 @@ public class PhraseBook {
         return PHRASES.get(moment);
     }
 
+    /**
+     * Falas que saem sempre iguais (sem empresa, valor nem data), já preenchidas como o bot as
+     * diria sem saber o nome do contato. São as que valem a pena ter o áudio pronto.
+     */
+    public static List<String> fixedPhrases() {
+        List<String> fixed = new java.util.ArrayList<>();
+        for (List<String> options : PHRASES.values()) {
+            for (String template : options) {
+                String withoutName = template.replace("{nome}", "");
+                if (!PLACEHOLDER.matcher(withoutName).find()) {
+                    fixed.add(fill(template, Map.of()));
+                }
+            }
+        }
+        return fixed;
+    }
+
     /** Sorteia uma fala do momento, diferente da última, e preenche os campos. */
     public synchronized String say(Moment moment, Map<String, String> values) {
         List<String> options = PHRASES.get(moment);

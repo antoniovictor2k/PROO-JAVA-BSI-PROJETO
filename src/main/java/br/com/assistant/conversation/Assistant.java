@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.Clock;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Locale;
@@ -31,11 +33,18 @@ public class Assistant {
     private final CompanyService companies;
     private final PhraseBook phrases;
     private final Map<String, Conversation> conversations = new ConcurrentHashMap<>();
+    private final Clock clock;
 
     public Assistant(IntentRecognizer recognizer, CompanyService companies, PhraseBook phrases) {
+        this(recognizer, companies, phrases, Clock.systemDefaultZone());
+    }
+
+    /** Permite fixar o horário nos testes (ele decide entre bom dia, boa tarde e boa noite). */
+    public Assistant(IntentRecognizer recognizer, CompanyService companies, PhraseBook phrases, Clock clock) {
         this.recognizer = recognizer;
         this.companies = companies;
         this.phrases = phrases;
+        this.clock = clock;
     }
 
     /**
@@ -49,10 +58,24 @@ public class Assistant {
         Conversation conversation = conversations.computeIfAbsent(contact, c -> new Conversation());
         synchronized (conversation) {
             Understanding understood = understand(text, conversation);
+            boolean firstContact = !conversation.introduced();
             String answer = next(conversation, understood, name == null ? "" : name);
+            if (firstContact && understood.intent().isRequest()) {
+                // Já chegou pedindo: se apresenta numa frase e segue com o pedido.
+                answer = greeting() + "! Eu sou o Tonhão, seu assistente. " + answer;
+            }
             conversation.markIntroduced();
             return answer;
         }
+    }
+
+    /** Bom dia até 11:59, boa tarde até 17:59 e boa noite a partir das 18h, pelo relógio da máquina. */
+    String greeting() {
+        int hour = LocalTime.now(clock).getHour();
+        if (hour < 12) {
+            return "Bom dia";
+        }
+        return hour < 18 ? "Boa tarde" : "Boa noite";
     }
 
     /** Estado atual da conversa com o contato (usado nos testes). */
@@ -165,26 +188,26 @@ public class Assistant {
     }
 
     private String confirmation(Conversation c, Map<String, String> values) {
-        values.put("servico", c.service().spoken());
-        values.put("empresa", c.company());
+        values.put("servico", bold(c.service().spoken()));
+        values.put("empresa", bold(c.company()));
         return phrases.say(Moment.CONFIRMATION, values);
     }
 
     private String askFor(Conversation c, Stage stage, String data, Map<String, String> values) {
         c.moveTo(stage);
-        values.put("dado", data);
+        values.put("dado", bold(data));
         return phrases.say(Moment.MISSING_DATA, values);
     }
 
     /** Fala com a empresa e devolve o aviso de contato seguido do resultado. */
     private String contactCompany(Conversation c, Map<String, String> values) {
-        values.put("empresa", c.company());
-        values.put("servico", c.service().spoken());
+        values.put("empresa", bold(c.company()));
+        values.put("servico", bold(c.service().spoken()));
         String contacting = phrases.say(Moment.CONTACTING_COMPANY, values);
         try {
             Bill bill = companies.fetch(c.company(), c.service(), c.cpf());
-            values.put("valor", money(bill.amount()));
-            values.put("vencimento", bill.dueDate().format(DUE_DATE));
+            values.put("valor", bold(money(bill.amount())));
+            values.put("vencimento", bold(bill.dueDate().format(DUE_DATE)));
             Moment result = c.service() == Service.DEBTS ? Moment.DEBTS_RESULT : Moment.SECOND_COPY_RESULT;
             return contacting + "\n\n" + phrases.say(result, values);
         } catch (CompanyUnavailableException e) {
@@ -193,6 +216,11 @@ public class Assistant {
         } finally {
             c.reset();
         }
+    }
+
+    /** Negrito do WhatsApp; a voz ignora os asteriscos. */
+    private static String bold(String value) {
+        return value == null || value.isBlank() ? value : "*" + value.strip() + "*";
     }
 
     /** R$ 187,45, com espaço comum (o formatador põe um espaço especial que a voz estranha). */

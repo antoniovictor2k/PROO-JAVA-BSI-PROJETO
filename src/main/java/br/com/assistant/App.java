@@ -24,6 +24,7 @@ import br.com.assistant.conversation.SimulatedCompanyService;
 import br.com.assistant.messaging.AudioConverter;
 import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
 import br.com.assistant.speech.AzureTextToSpeech;
+import br.com.assistant.speech.CachingTextToSpeech;
 import br.com.assistant.speech.FallbackTextToSpeech;
 import br.com.assistant.speech.ShortenedTextToSpeech;
 import br.com.assistant.speech.SystemTextToSpeech;
@@ -75,7 +76,8 @@ public final class App {
                 new ConversationHandler(buildAssistant(config.ai()), speechToText,
                         config.bot().commandPrefix(), config.bot().replyPrefix()));
 
-        TextToSpeech voice = buildTextToSpeech(config.voice());
+        TextToSpeech voice = buildTextToSpeech(config.voice(), config.sessionDir());
+        prepareFixedAudios(voice, whatsapp);
         Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot(), voice);
 
         // Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado
@@ -127,7 +129,43 @@ public final class App {
      * operacional como reserva, que funciona sem internet e sem chave. A NVIDIA fica só na
      * transcrição.
      */
-    private static TextToSpeech buildTextToSpeech(VoiceSettings v) {
+    /**
+     * Deixa prontos os áudios das falas fixas do roteiro (boas-vindas, despedida...).
+     *
+     * A voz é gerada em segundo plano enquanto o WhatsApp Web carrega; quando a página abre,
+     * os áudios são convertidos para o formato do WhatsApp. Tudo fica guardado em disco, então
+     * das próximas vezes não há nada a fazer.
+     */
+    private static void prepareFixedAudios(TextToSpeech voice, SeleniumWhatsAppClient whatsapp) {
+        if (!(voice instanceof ShortenedTextToSpeech shortened)
+                || !(shortened.delegate() instanceof CachingTextToSpeech cache)) {
+            return;
+        }
+        List<String> phrases = PhraseBook.fixedPhrases();
+        java.util.concurrent.CompletableFuture<List<br.com.assistant.messaging.AudioAttachment>> audios =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    List<br.com.assistant.messaging.AudioAttachment> ready = new ArrayList<>();
+                    for (String phrase : phrases) {
+                        try {
+                            ready.add(cache.synthesize(phrase));
+                        } catch (RuntimeException e) {
+                            log.debug("Não consegui preparar \"{}\": {}", phrase, e.getMessage());
+                        }
+                    }
+                    return ready;
+                });
+        whatsapp.whenReady(() -> {
+            long started = System.nanoTime();
+            int ready = whatsapp.prepareAudios(audios.join());
+            log.info("{} áudios de falas fixas prontos ({} ms)", ready, (System.nanoTime() - started) / 1_000_000);
+        });
+    }
+
+    static TextToSpeech buildTextToSpeech(VoiceSettings v) {
+        return buildTextToSpeech(v, null);
+    }
+
+    private static TextToSpeech buildTextToSpeech(VoiceSettings v, Path sessionDir) {
         if (!v.enabled()) {
             log.info("Resposta falada desligada (voice.enabled=false).");
             return null;
@@ -148,7 +186,10 @@ public final class App {
         String names = voices.stream().map(TextToSpeech::name).reduce((a, b) -> a + " + " + b).orElse("");
         log.info("Resposta falada ativa: {}", names);
         TextToSpeech chosen = voices.size() == 1 ? voices.get(0) : new FallbackTextToSpeech(voices);
-        return new ShortenedTextToSpeech(chosen, v.maxChars());
+        // Áudios já gerados ficam guardados: a mesma fala não é gerada duas vezes.
+        TextToSpeech cached = new CachingTextToSpeech(chosen,
+                sessionDir == null ? null : sessionDir.resolve("voice-cache"));
+        return new ShortenedTextToSpeech(cached, v.maxChars());
     }
 
     private static SpeechToText buildSpeechToText(TranscriptionSettings t, AudioConverter converter) {

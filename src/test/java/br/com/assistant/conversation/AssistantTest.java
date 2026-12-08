@@ -3,6 +3,8 @@ package br.com.assistant.conversation;
 import br.com.assistant.conversation.Conversation.Stage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -26,7 +28,7 @@ class AssistantTest {
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-12-08T12:00:00Z"), ZoneId.of("America/Sao_Paulo"));
         assistant = new Assistant(new KeywordIntentRecognizer(), new SimulatedCompanyService(clock),
-                new PhraseBook(new Random(42)));
+                new PhraseBook(new Random(42)), clock);
     }
 
     private String say(String text) {
@@ -54,7 +56,7 @@ class AssistantTest {
 
         String confirm = say("quero a segunda vida da equatorio");
         assertEquals(Stage.AWAITING_CONFIRMATION, stage());
-        assertTrue(confirm.contains("segunda via da conta da Equatorial"), confirm);
+        assertTrue(confirm.contains("*segunda via da conta* da *Equatorial*"), confirm);
 
         String askCpf = say("sim");
         assertEquals(Stage.AWAITING_CPF, stage());
@@ -65,6 +67,37 @@ class AssistantTest {
         assertTrue(result.contains("Equatorial"), result);
         assertTrue(result.contains("R$ "), result);
         assertTrue(result.contains(" de dezembro") || result.contains(" de janeiro"), result);
+    }
+
+    @Test
+    void introducesItselfAndFollowsWhenTheFirstMessageIsARequest() {
+        String answer = say("oi tonhão, quero a segunda via da Equatorial");
+
+        assertTrue(answer.startsWith("Bom dia! Eu sou o Tonhão"), answer); // 12h UTC = 9h em São Paulo
+        assertEquals(Stage.AWAITING_CONFIRMATION, stage());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"00:00, Bom dia", "11:59, Bom dia", "12:00, Boa tarde", "17:59, Boa tarde",
+            "18:00, Boa noite", "23:59, Boa noite"})
+    void greetsAccordingToTheTimeOfDay(String time, String expected) {
+        ZoneId zone = ZoneId.of("America/Sao_Paulo");
+        Instant at = java.time.LocalDate.of(2026, 12, 8).atTime(java.time.LocalTime.parse(time))
+                .atZone(zone).toInstant();
+        Assistant atTime = new Assistant(new KeywordIntentRecognizer(),
+                new SimulatedCompanyService(), new PhraseBook(), Clock.fixed(at, zone));
+
+        assertEquals(expected, atTime.greeting());
+    }
+
+    @Test
+    void highlightsTheDataInBold() {
+        say("segunda via da Equatorial");
+        say("sim");
+        String result = say(VALID_CPF);
+
+        assertTrue(result.contains("*Equatorial*"), result);
+        assertTrue(result.matches("(?s).*\\*R\\$ [0-9.]+,\\d{2}\\*.*"), result);
     }
 
     @Test

@@ -94,6 +94,15 @@ Por enquanto as empresas são **simuladas** (`SimulatedCompanyService`): valor e
 fictícios, mas sempre os mesmos para a mesma empresa e o mesmo CPF. A integração de verdade
 (Parte 5) entra como outra implementação de `CompanyService`, sem mexer na conversa.
 
+As respostas escritas usam a formatação do WhatsApp: empresa, serviço, valor e vencimento
+em **negrito**, e a assinatura `- Assistente Tonhão -` em itálico no fim (`bot.signature`).
+A voz não lê os asteriscos nem a assinatura. Ela começa a ser gerada enquanto o texto é
+digitado, para o áudio chegar logo depois da mensagem.
+
+Na conversa com você mesmo, o áudio do bot volta como mensagem de voz, e o WhatsApp Web troca o
+`data-id` do balão quando o envio termina. O bot lembra dos áudios que mandou e ignora o balão
+que reaparece com outro id, em vez de tentar responder a si mesmo.
+
 As falas de espera ("Recebi seu áudio!", "Ainda tô aqui, viu?") já estão no roteiro, mas ainda
 não são enviadas: hoje a resposta chega em poucos segundos, e um aviso a mais só a atrasaria.
 
@@ -253,6 +262,7 @@ src/main/java/br/com/assistant
 | Strategy | `TextToSpeech` (Azure, sistema) | Trocar a voz da resposta sem mexer no `Bot` |
 | Chain of Responsibility | `FallbackTextToSpeech` | Se a voz da nuvem falhar, a do sistema assume |
 | Decorator | `ShortenedTextToSpeech` | Limitar o tamanho do áudio sem alterar as vozes |
+| Decorator (cache) | `CachingTextToSpeech` | Falas fixas do roteiro geradas uma vez e guardadas em `session/voice-cache/`; o OGG convertido fica em `session/audio-cache/` |
 | Strategy | `IntentRecognizer` (IA da NVIDIA, palavras-chave) | Trocar a forma de entender o cliente sem mexer na conversa |
 | Chain of Responsibility | `FallbackIntentRecognizer` | Se a IA falhar ou não entender, as palavras-chave tentam |
 | State (máquina de estados) | `Conversation.Stage` usado pelo `Assistant` | A mesma frase ("sim") significa coisas diferentes em cada ponto da conversa |
