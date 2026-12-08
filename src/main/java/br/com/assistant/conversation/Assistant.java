@@ -28,6 +28,7 @@ public class Assistant {
 
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
     private static final DateTimeFormatter DUE_DATE = DateTimeFormatter.ofPattern("d 'de' MMMM", PT_BR);
+    private static final DateTimeFormatter CARD_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy", PT_BR);
 
     private final IntentRecognizer recognizer;
     private final CompanyService companies;
@@ -54,15 +55,15 @@ public class Assistant {
      * @param name    nome do contato; vazio quando não se sabe
      * @param text    mensagem escrita ou transcrita
      */
-    public String reply(String contact, String name, String text) {
+    public Answer reply(String contact, String name, String text) {
         Conversation conversation = conversations.computeIfAbsent(contact, c -> new Conversation());
         synchronized (conversation) {
             Understanding understood = understand(text, conversation);
             boolean firstContact = !conversation.introduced();
-            String answer = next(conversation, understood, name == null ? "" : name);
+            Answer answer = next(conversation, understood, name == null ? "" : name);
             if (firstContact && understood.intent().isRequest()) {
                 // Já chegou pedindo: se apresenta numa frase e segue com o pedido.
-                answer = greeting() + "! Eu sou o Tonhão, seu assistente. " + answer;
+                answer = answer.prefixed(greeting() + "! Eu sou o Tonhão, seu assistente.");
             }
             conversation.markIntroduced();
             return answer;
@@ -94,18 +95,19 @@ public class Assistant {
     }
 
     /** Próxima fala, conforme o ponto da conversa (máquina de estados). */
-    private String next(Conversation c, Understanding u, String name) {
+    private Answer next(Conversation c, Understanding u, String name) {
         Map<String, String> values = new HashMap<>();
         values.put("nome", name);
+        values.put("saudacao", greeting());
 
         // Valem em qualquer ponto da conversa.
         if (u.intent() == Intent.CANCEL) {
             c.reset();
-            return phrases.say(Moment.CANCELLATION, values);
+            return say(Moment.CANCELLATION, values);
         }
         if (u.intent() == Intent.GOODBYE) {
             c.reset();
-            return phrases.say(Moment.FAREWELL, values);
+            return say(Moment.FAREWELL, values);
         }
         if (u.intent().isRequest() && c.stage() == Stage.AWAITING_CONFIRMATION
                 && Service.of(u.intent()) == c.service()
@@ -128,17 +130,21 @@ public class Assistant {
         };
     }
 
-    private String idle(Conversation c, Understanding u, Map<String, String> values) {
-        if (u.intent() == Intent.GREETING) {
-            return phrases.say(c.introduced() ? Moment.GREETING : Moment.INTRODUCTION, values);
-        }
-        if (!c.introduced()) {
-            return phrases.say(Moment.INTRODUCTION, values);
-        }
-        return phrases.say(Moment.NOT_UNDERSTOOD, values);
+    private Answer say(Moment moment, Map<String, String> values) {
+        return Answer.of(phrases.say(moment, values));
     }
 
-    private String awaitingCompany(Conversation c, Understanding u, Map<String, String> values) {
+    private Answer idle(Conversation c, Understanding u, Map<String, String> values) {
+        if (u.intent() == Intent.GREETING) {
+            return say(c.introduced() ? Moment.GREETING : Moment.INTRODUCTION, values);
+        }
+        if (!c.introduced()) {
+            return say(Moment.INTRODUCTION, values);
+        }
+        return say(Moment.NOT_UNDERSTOOD, values);
+    }
+
+    private Answer awaitingCompany(Conversation c, Understanding u, Map<String, String> values) {
         if (u.company() != null) {
             c.setCompany(u.company());
             return askCompanyOrConfirm(c, values);
@@ -146,7 +152,7 @@ public class Assistant {
         return askFor(c, Stage.AWAITING_COMPANY, "nome da empresa", values);
     }
 
-    private String awaitingConfirmation(Conversation c, Understanding u, Map<String, String> values) {
+    private Answer awaitingConfirmation(Conversation c, Understanding u, Map<String, String> values) {
         if (u.intent() == Intent.CONFIRM) {
             if (u.cpf() != null) {
                 c.setCpf(u.cpf());
@@ -157,29 +163,31 @@ public class Assistant {
         }
         if (u.intent() == Intent.DENY) {
             c.reset();
-            return phrases.say(Moment.CANCELLATION, values);
+            return say(Moment.CANCELLATION, values);
         }
         if (u.company() != null && !u.company().equals(c.company())) {
             // "Não, é da Claro": troca a empresa e confirma de novo.
             c.setCompany(u.company());
             return askCompanyOrConfirm(c, values);
         }
-        return phrases.say(Moment.NOT_UNDERSTOOD, values) + " " + confirmation(c, values);
+        return confirmation(c, values).prefixed(phrases.say(Moment.NOT_UNDERSTOOD, values));
     }
 
-    private String awaitingCpf(Conversation c, Understanding u, Map<String, String> values) {
+    private Answer awaitingCpf(Conversation c, Understanding u, Map<String, String> values) {
         if (u.cpf() == null) {
             return askFor(c, Stage.AWAITING_CPF, "seu CPF", values);
         }
         if (!Cpf.isValid(u.cpf())) {
-            return "Hmm, esse CPF não fechou a conta. Pode conferir os números e mandar de novo?";
+            return new Answer(
+                    "Hmm, esse *CPF* não fechou a conta. Pode conferir os números e mandar de novo?",
+                    "Hmm, esse CPF não fechou a conta. Pode conferir os números e mandar de novo?");
         }
         c.setCpf(u.cpf());
         return contactCompany(c, values);
     }
 
     /** Com a empresa, confirma o pedido; sem ela, pergunta qual é. */
-    private String askCompanyOrConfirm(Conversation c, Map<String, String> values) {
+    private Answer askCompanyOrConfirm(Conversation c, Map<String, String> values) {
         if (c.company() == null) {
             return askFor(c, Stage.AWAITING_COMPANY, "nome da empresa", values);
         }
@@ -187,20 +195,30 @@ public class Assistant {
         return confirmation(c, values);
     }
 
-    private String confirmation(Conversation c, Map<String, String> values) {
+    /** Frase de confirmação e, por escrito, o resumo do pedido. */
+    private Answer confirmation(Conversation c, Map<String, String> values) {
         values.put("servico", bold(c.service().spoken()));
         values.put("empresa", bold(c.company()));
-        return phrases.say(Moment.CONFIRMATION, values);
+        String phrase = phrases.say(Moment.CONFIRMATION, values);
+        String card = "📋 *Resumo do pedido*\n"
+                + "▸ Serviço: *" + c.service().title() + "*\n"
+                + "▸ Empresa: *" + c.company() + "*";
+        return new Answer(phrase + "\n\n" + card + "\n\nResponda *sim* ou *não*.", phrase);
     }
 
-    private String askFor(Conversation c, Stage stage, String data, Map<String, String> values) {
+    private Answer askFor(Conversation c, Stage stage, String data, Map<String, String> values) {
         c.moveTo(stage);
         values.put("dado", bold(data));
-        return phrases.say(Moment.MISSING_DATA, values);
+        return say(Moment.MISSING_DATA, values);
     }
 
-    /** Fala com a empresa e devolve o aviso de contato seguido do resultado. */
-    private String contactCompany(Conversation c, Map<String, String> values) {
+    /**
+     * Fala com a empresa e devolve o resultado.
+     *
+     * Por escrito vai a frase do resultado e um resumo em tópicos; no áudio, o aviso de
+     * contato com a empresa seguido da frase do resultado.
+     */
+    private Answer contactCompany(Conversation c, Map<String, String> values) {
         values.put("empresa", bold(c.company()));
         values.put("servico", bold(c.service().spoken()));
         String contacting = phrases.say(Moment.CONTACTING_COMPANY, values);
@@ -208,11 +226,17 @@ public class Assistant {
             Bill bill = companies.fetch(c.company(), c.service(), c.cpf());
             values.put("valor", bold(money(bill.amount())));
             values.put("vencimento", bold(bill.dueDate().format(DUE_DATE)));
-            Moment result = c.service() == Service.DEBTS ? Moment.DEBTS_RESULT : Moment.SECOND_COPY_RESULT;
-            return contacting + "\n\n" + phrases.say(result, values);
+            Moment moment = c.service() == Service.DEBTS ? Moment.DEBTS_RESULT : Moment.SECOND_COPY_RESULT;
+            String result = phrases.say(moment, values);
+            String card = c.service().icon() + " *" + c.service().title() + "*\n"
+                    + "▸ Empresa: *" + bill.company() + "*\n"
+                    + "▸ Valor: *" + money(bill.amount()) + "*\n"
+                    + "▸ Vencimento: *" + bill.dueDate().format(CARD_DATE) + "*";
+            return new Answer(result + "\n\n" + card, contacting + " " + result);
         } catch (CompanyUnavailableException e) {
             log.warn("A empresa {} não respondeu: {}", c.company(), e.getMessage());
-            return contacting + "\n\n" + phrases.say(Moment.FAILURE, values);
+            String failure = phrases.say(Moment.FAILURE, values);
+            return new Answer("⚠️ " + failure, contacting + " " + failure);
         } finally {
             c.reset();
         }

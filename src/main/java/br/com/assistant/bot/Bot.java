@@ -71,16 +71,16 @@ public class Bot implements MessageListener {
         }
 
         long started = System.nanoTime();
-        String reply = runHandler(handler, message);
-        if (reply == null || reply.isEmpty()) {
+        Reply reply = runHandler(handler, message);
+        if (reply == null || reply.text() == null || reply.text().isEmpty()) {
             return;
         }
         log.info("Resposta pronta em {} ms", (System.nanoTime() - started) / 1_000_000);
 
         // A voz já começa a ser gerada enquanto o texto é digitado: o áudio sai logo depois.
-        CompletableFuture<AudioAttachment> audio = startSpeaking(reply);
+        CompletableFuture<AudioAttachment> audio = startSpeaking(reply.spoken());
         String target = replyTarget(message);
-        String formatted = format(reply);
+        String formatted = format(reply.text());
         sentTexts.add(normalize(formatted));
         gateway.sendText(target, formatted);
         sendSpoken(target, audio);
@@ -141,13 +141,13 @@ public class Bot implements MessageListener {
         return null;
     }
 
-    private static String runHandler(MessageHandler handler, IncomingMessage message) {
+    private static Reply runHandler(MessageHandler handler, IncomingMessage message) {
         try {
-            return handler.handle(message);
+            return handler.reply(message);
         } catch (RuntimeException e) {
             log.error("Falha no handler {} ao tratar a mensagem {}",
                     handler.getClass().getSimpleName(), message.id(), e);
-            return "Desculpe, algo deu errado ao tratar essa mensagem.";
+            return Reply.of("Desculpe, algo deu errado ao tratar essa mensagem.");
         }
     }
 
@@ -166,6 +166,6 @@ public class Bot implements MessageListener {
         String signature = settings.signature();
         return signature == null || signature.isBlank()
                 ? text
-                : text + "\n\n_- " + signature.strip() + " -_";
+                : text + "\n\n— _" + signature.strip() + "_";
     }
 }

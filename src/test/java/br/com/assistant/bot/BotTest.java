@@ -276,7 +276,7 @@ class BotTest {
         new Bot(gateway, handlers, new OwnerOnlyPolicy(signed.allowedNumbers()), signed,
                 new FakeVoice(false, spoken)).onMessage(text("25", FRIEND, "/eco *olá*", false));
 
-        assertEquals("🤖 *olá*\n\n_- Assistente Tonhão -_", gateway.sent.get(0)[1]);
+        assertEquals("🤖 *olá*\n\n— _Assistente Tonhão_", gateway.sent.get(0)[1]);
         assertEquals(List.of("olá"), spoken);
     }
 
@@ -287,7 +287,7 @@ class BotTest {
         signedBot.onMessage(text("26", SELF, "/eco *oi*", true));
 
         // Na tela o WhatsApp mostra o negrito e o itálico sem os asteriscos e sublinhados.
-        signedBot.onMessage(text("27", SELF, "oi\n- Assistente Tonhão -", true));
+        signedBot.onMessage(text("27", SELF, "oi\n— Assistente Tonhão", true));
 
         assertEquals(1, gateway.sent.size());
     }

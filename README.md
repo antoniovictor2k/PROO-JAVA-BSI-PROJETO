@@ -95,7 +95,7 @@ fictícios, mas sempre os mesmos para a mesma empresa e o mesmo CPF. A integraç
 (Parte 5) entra como outra implementação de `CompanyService`, sem mexer na conversa.
 
 As respostas escritas usam a formatação do WhatsApp: empresa, serviço, valor e vencimento
-em **negrito**, e a assinatura `- Assistente Tonhão -` em itálico no fim (`bot.signature`).
+em **negrito**, a assinatura `— _Assistente Tonhão_` em itálico no fim (`bot.signature`) e, na confirmação e no resultado, um resumo em tópicos que só vai por escrito.
 A voz não lê os asteriscos nem a assinatura. Ela começa a ser gerada enquanto o texto é
 digitado, para o áudio chegar logo depois da mensagem.
 

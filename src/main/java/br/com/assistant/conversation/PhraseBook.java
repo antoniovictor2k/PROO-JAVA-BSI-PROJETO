@@ -26,12 +26,12 @@ public class PhraseBook {
 
     static {
         PHRASES.put(Moment.INTRODUCTION, List.of(
-                "Oi, {nome}! Eu sou o Tonhão, seu assistente. Você me fala o que precisa, e eu resolvo"
+                "{saudacao}, {nome}! Eu sou o Tonhão, seu assistente. Você me fala o que precisa, e eu resolvo"
                         + " com a empresa pra você. Pode mandar um áudio ou escrever, do jeito que achar melhor.",
-                "Olá! Muito prazer, eu sou o Tonhão. Posso pegar sua segunda via, consultar débitos,"
+                "{saudacao}! Muito prazer, eu sou o Tonhão. Posso pegar sua segunda via, consultar débitos,"
                         + " e muito mais. É só me dizer o que você precisa."));
         PHRASES.put(Moment.GREETING, List.of(
-                "Oi, {nome}! Que bom te ver de novo. Em que posso ajudar hoje?",
+                "{saudacao}, {nome}! Que bom te ver de novo. Em que posso ajudar hoje?",
                 "E aí, {nome}! O Tonhão tá aqui. O que vamos resolver agora?",
                 "Olá de novo! Pode falar, tô te ouvindo."));
         PHRASES.put(Moment.RECEIVED, List.of(
@@ -107,14 +107,24 @@ public class PhraseBook {
         List<String> fixed = new java.util.ArrayList<>();
         for (List<String> options : PHRASES.values()) {
             for (String template : options) {
-                String withoutName = template.replace("{nome}", "");
-                if (!PLACEHOLDER.matcher(withoutName).find()) {
+                String rest = template.replace("{nome}", "").replace("{saudacao}", "");
+                if (PLACEHOLDER.matcher(rest).find()) {
+                    continue; // tem empresa, valor ou data: muda a cada pedido
+                }
+                if (template.contains("{saudacao}")) {
+                    for (String greeting : GREETINGS) {
+                        fixed.add(fill(template, Map.of("saudacao", greeting)));
+                    }
+                } else {
                     fixed.add(fill(template, Map.of()));
                 }
             }
         }
         return fixed;
     }
+
+    /** Saudações conforme o horário: manhã, tarde e noite. */
+    public static final List<String> GREETINGS = List.of("Bom dia", "Boa tarde", "Boa noite");
 
     /** Sorteia uma fala do momento, diferente da última, e preenche os campos. */
     public synchronized String say(Moment moment, Map<String, String> values) {

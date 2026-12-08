@@ -1,5 +1,7 @@
 package br.com.assistant.bot.handler;
 
+import br.com.assistant.bot.Reply;
+import br.com.assistant.conversation.Answer;
 import br.com.assistant.conversation.Assistant;
 import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.IncomingMessage;
@@ -54,16 +56,24 @@ public class ConversationHandler implements MessageHandler {
 
     @Override
     public String handle(IncomingMessage message) {
+        Reply reply = reply(message);
+        return reply == null ? null : reply.text();
+    }
+
+    @Override
+    public Reply reply(IncomingMessage message) {
         String text;
         if (message.voice()) {
             text = transcribe(message);
             if (text == null || text.isBlank()) {
-                return text == null ? notTranscribed() : "Hmm, acho que o áudio ficou meio baixo. Pode mandar de novo?";
+                return Reply.of(text == null ? notTranscribed()
+                        : "Hmm, acho que o áudio ficou meio baixo. Pode mandar de novo?");
             }
         } else {
             text = message.text().strip();
         }
-        return assistant.reply(message.contactNumber(), message.senderName(), text);
+        Answer answer = assistant.reply(message.contactNumber(), message.senderName(), text);
+        return new Reply(answer.written(), answer.spoken());
     }
 
     /** Texto do áudio; null se não deu para transcrever (o motivo fica no log). */

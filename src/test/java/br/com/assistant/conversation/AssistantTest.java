@@ -32,7 +32,7 @@ class AssistantTest {
     }
 
     private String say(String text) {
-        return assistant.reply(CONTACT, "Antonio", text);
+        return assistant.reply(CONTACT, "Antonio", text).written();
     }
 
     private Stage stage() {
@@ -46,7 +46,7 @@ class AssistantTest {
 
         String second = say("bom dia");
         assertTrue(PhraseBook.variants(Moment.GREETING).stream()
-                .map(v -> PhraseBook.fill(v, java.util.Map.of("nome", "Antonio")))
+                .map(v -> PhraseBook.fill(v, java.util.Map.of("nome", "Antonio", "saudacao", "Bom dia")))
                 .anyMatch(second::equals), second);
     }
 
@@ -98,6 +98,27 @@ class AssistantTest {
 
         assertTrue(result.contains("*Equatorial*"), result);
         assertTrue(result.matches("(?s).*\\*R\\$ [0-9.]+,\\d{2}\\*.*"), result);
+    }
+
+    @Test
+    void writesASummaryButSpeaksOnlyThePhrase() {
+        Answer confirm = assistant.reply(CONTACT, "", "segunda via da Equatorial");
+        assertTrue(confirm.written().contains("📋 *Resumo do pedido*"), confirm.written());
+        assertTrue(confirm.written().contains("▸ Empresa: *Equatorial*"), confirm.written());
+        assertFalse(confirm.spoken().contains("▸"), confirm.spoken());
+
+        assistant.reply(CONTACT, "", "sim");
+        Answer result = assistant.reply(CONTACT, "", VALID_CPF);
+        assertTrue(result.written().contains("▸ Vencimento: *"), result.written());
+        assertFalse(result.spoken().contains("▸"), result.spoken());
+        assertTrue(result.spoken().contains("Equatorial"), result.spoken());
+    }
+
+    @Test
+    void greetsWithTheTimeOfDayInTheScript() {
+        String first = say("oi");
+
+        assertTrue(first.startsWith("Bom dia"), first); // 12h UTC = 9h em São Paulo
     }
 
     @Test
@@ -167,7 +188,7 @@ class AssistantTest {
                 new PhraseBook(new Random(1)));
         failing.reply(CONTACT, "", "segunda via da Equatorial");
         failing.reply(CONTACT, "", "sim");
-        String answer = failing.reply(CONTACT, "", VALID_CPF);
+        String answer = failing.reply(CONTACT, "", VALID_CPF).written();
 
         assertTrue(answer.contains("Equatorial"), answer);
         assertFalse(answer.contains("R$"), answer);

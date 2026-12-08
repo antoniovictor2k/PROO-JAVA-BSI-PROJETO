@@ -49,7 +49,9 @@ class PhraseBookTest {
         var fixed = PhraseBook.fixedPhrases();
 
         assertTrue(fixed.contains("Olá de novo! Pode falar, tô te ouvindo."));
-        assertTrue(fixed.contains("Oi! Que bom te ver de novo. Em que posso ajudar hoje?"));
+        for (String greeting : PhraseBook.GREETINGS) {
+            assertTrue(fixed.contains(greeting + "! Que bom te ver de novo. Em que posso ajudar hoje?"), greeting);
+        }
         assertTrue(fixed.stream().noneMatch(p -> p.contains("{")));
         assertTrue(fixed.stream().noneMatch(p -> p.contains("vencimento")), "resultado muda a cada pedido");
     }
