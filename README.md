@@ -13,7 +13,7 @@
   * Antonio Victor Pereira Severiano — Matrícula: 2024014112
   * Bruno Gabriel Marcolino Moura — Matrícula: 2024014444
   * José Cauã Correia Silva — Matrícula: 2026010551
-* **Data e Horário Limite de Entrega:**
+* **Data Limite de Entrega:** 10/12/2026
 
 ---
 
