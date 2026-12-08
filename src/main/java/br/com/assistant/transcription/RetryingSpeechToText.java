@@ -10,7 +10,7 @@ import java.util.function.LongConsumer;
 /**
  * Repete a transcrição quando a falha é temporária (padrão Decorator).
  *
- * Os servidores do Gemini e do Groq devolvem 429 (limite de uso) e 503 (sobrecarga)
+ * Os servidores na nuvem devolvem 429 (limite de uso) e 503 (sobrecarga)
  * com frequência, e esses erros costumam passar em poucos segundos. Em vez de desistir
  * na primeira tentativa, este decorador espera um pouco e tenta de novo, dobrando a
  * espera a cada rodada (backoff): 2s, 4s, 8s...

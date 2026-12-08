@@ -78,86 +78,86 @@ class FallbackSpeechToTextTest {
 
     @Test
     void usesFirstProviderWhenItSucceeds() {
-        ControllableProvider gemini = new ControllableProvider("gemini");
-        gemini.succeedWith("olá");
-        ControllableProvider groq = new ControllableProvider("groq");
+        ControllableProvider nvidia = new ControllableProvider("nvidia");
+        nvidia.succeedWith("olá");
+        ControllableProvider vosk = new ControllableProvider("vosk");
 
         FallbackSpeechToText fallback = new FallbackSpeechToText(
-                List.of(gemini, groq), Duration.ofSeconds(60), new AdjustableClock());
+                List.of(nvidia, vosk), Duration.ofSeconds(60), new AdjustableClock());
 
         assertEquals("olá", fallback.transcribe(AUDIO));
-        assertEquals(1, gemini.calls.get());
-        assertEquals(0, groq.calls.get());
+        assertEquals(1, nvidia.calls.get());
+        assertEquals(0, vosk.calls.get());
     }
 
     @Test
     void movesToReserveWhenPrimaryReturns429() {
-        ControllableProvider gemini = new ControllableProvider("gemini");
-        gemini.failWith(new TranscriptionException("HTTP 429", true));
-        ControllableProvider groq = new ControllableProvider("groq");
-        groq.succeedWith("ok via groq");
+        ControllableProvider nvidia = new ControllableProvider("nvidia");
+        nvidia.failWith(new TranscriptionException("HTTP 429", true));
+        ControllableProvider vosk = new ControllableProvider("vosk");
+        vosk.succeedWith("ok via vosk");
 
         FallbackSpeechToText fallback = new FallbackSpeechToText(
-                List.of(gemini, groq), Duration.ofSeconds(60), new AdjustableClock());
+                List.of(nvidia, vosk), Duration.ofSeconds(60), new AdjustableClock());
 
-        assertEquals("ok via groq", fallback.transcribe(AUDIO));
-        assertEquals(1, gemini.calls.get());
-        assertEquals(1, groq.calls.get());
+        assertEquals("ok via vosk", fallback.transcribe(AUDIO));
+        assertEquals(1, nvidia.calls.get());
+        assertEquals(1, vosk.calls.get());
     }
 
     @Test
     void keepsPrimaryInCooldownForSixtySeconds() {
-        ControllableProvider gemini = new ControllableProvider("gemini");
-        gemini.failWith(new TranscriptionException("HTTP 429", true));
-        ControllableProvider groq = new ControllableProvider("groq");
-        groq.succeedWith("ok via groq");
+        ControllableProvider nvidia = new ControllableProvider("nvidia");
+        nvidia.failWith(new TranscriptionException("HTTP 429", true));
+        ControllableProvider vosk = new ControllableProvider("vosk");
+        vosk.succeedWith("ok via vosk");
 
         AdjustableClock clock = new AdjustableClock();
         FallbackSpeechToText fallback = new FallbackSpeechToText(
-                List.of(gemini, groq), Duration.ofSeconds(60), clock);
+                List.of(nvidia, vosk), Duration.ofSeconds(60), clock);
 
         fallback.transcribe(AUDIO);
 
-        // Durante a pausa, o Gemini é ignorado e o Groq segue respondendo.
+        // Durante a pausa, o NVIDIA é ignorado e o Vosk segue respondendo.
         clock.advance(Duration.ofSeconds(30));
-        assertEquals("ok via groq", fallback.transcribe(AUDIO));
-        assertEquals(1, gemini.calls.get());
-        assertEquals(2, groq.calls.get());
+        assertEquals("ok via vosk", fallback.transcribe(AUDIO));
+        assertEquals(1, nvidia.calls.get());
+        assertEquals(2, vosk.calls.get());
 
-        // Passada a pausa, o Gemini é tentado de novo.
+        // Passada a pausa, o NVIDIA é tentado de novo.
         clock.advance(Duration.ofSeconds(31));
-        gemini.succeedWith("agora funcionou");
+        nvidia.succeedWith("agora funcionou");
         assertEquals("agora funcionou", fallback.transcribe(AUDIO));
-        assertEquals(2, gemini.calls.get());
+        assertEquals(2, nvidia.calls.get());
     }
 
     @Test
     void doesNotPauseOnNonRetryableError() {
-        ControllableProvider gemini = new ControllableProvider("gemini");
-        gemini.failWith(new TranscriptionException("HTTP 400", false));
-        ControllableProvider groq = new ControllableProvider("groq");
-        groq.succeedWith("ok");
+        ControllableProvider nvidia = new ControllableProvider("nvidia");
+        nvidia.failWith(new TranscriptionException("HTTP 400", false));
+        ControllableProvider vosk = new ControllableProvider("vosk");
+        vosk.succeedWith("ok");
 
         AdjustableClock clock = new AdjustableClock();
         FallbackSpeechToText fallback = new FallbackSpeechToText(
-                List.of(gemini, groq), Duration.ofSeconds(60), clock);
+                List.of(nvidia, vosk), Duration.ofSeconds(60), clock);
 
         fallback.transcribe(AUDIO);
-        // Sem pausa: o Gemini é tentado de novo imediatamente.
-        gemini.succeedWith("ok");
+        // Sem pausa: o NVIDIA é tentado de novo imediatamente.
+        nvidia.succeedWith("ok");
         fallback.transcribe(AUDIO);
-        assertEquals(2, gemini.calls.get());
+        assertEquals(2, nvidia.calls.get());
     }
 
     @Test
     void propagatesLastErrorWhenAllFail() {
-        ControllableProvider gemini = new ControllableProvider("gemini");
-        gemini.failWith(new TranscriptionException("HTTP 429", true));
-        ControllableProvider groq = new ControllableProvider("groq");
-        groq.failWith(new TranscriptionException("HTTP 500", true));
+        ControllableProvider nvidia = new ControllableProvider("nvidia");
+        nvidia.failWith(new TranscriptionException("HTTP 429", true));
+        ControllableProvider vosk = new ControllableProvider("vosk");
+        vosk.failWith(new TranscriptionException("HTTP 500", true));
 
         FallbackSpeechToText fallback = new FallbackSpeechToText(
-                List.of(gemini, groq), Duration.ofSeconds(60), new AdjustableClock());
+                List.of(nvidia, vosk), Duration.ofSeconds(60), new AdjustableClock());
 
         TranscriptionException thrown = assertThrows(TranscriptionException.class,
                 () -> fallback.transcribe(AUDIO));

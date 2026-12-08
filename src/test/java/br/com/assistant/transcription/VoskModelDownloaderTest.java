@@ -3,12 +3,17 @@ package br.com.assistant.transcription;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -48,6 +53,56 @@ class VoskModelDownloaderTest {
         assertFalse(VoskModelDownloader.ensureModel(modelDir, UNREACHABLE));
         // Apagou o modelo antigo antes de tentar, para os dois nao se misturarem.
         assertFalse(Files.exists(leftover));
+    }
+
+    @Test
+    void skipsTheRescoreFolderWhenUnpacking() throws IOException {
+        byte[] zip = zipWith(
+                "vosk-model-pt/am/final.mdl",
+                "vosk-model-pt/graph/HCLG.fst",
+                "vosk-model-pt/rescore/G.carpa");
+
+        VoskModelDownloader.unzipInto(new ByteArrayInputStream(zip), modelDir);
+
+        // A pasta raiz do arquivo some e os arquivos uteis ficam na raiz do modelo.
+        assertTrue(Files.exists(modelDir.resolve("am").resolve("final.mdl")));
+        assertTrue(Files.exists(modelDir.resolve("graph").resolve("HCLG.fst")));
+        // O rescore passa de 2 GB no modelo grande e derruba o carregamento: nao entra.
+        assertFalse(Files.exists(modelDir.resolve("rescore")));
+    }
+
+    @Test
+    void removesTheRescoreFolderLeftByAnOlderDownload() throws IOException {
+        markAsInstalled(UNREACHABLE);
+        Path leftover = modelDir.resolve("rescore").resolve("G.carpa");
+        Files.createDirectories(leftover.getParent());
+        Files.writeString(leftover, "modelo de linguagem gigante");
+
+        assertTrue(VoskModelDownloader.ensureModel(modelDir, UNREACHABLE));
+        assertFalse(Files.exists(modelDir.resolve("rescore")));
+    }
+
+    @Test
+    void rejectsPathsThatEscapeTheModelFolder() {
+        byte[] zip = zipWith("vosk-model-pt/../../fora.txt");
+
+        assertThrows(IOException.class,
+                () -> VoskModelDownloader.unzipInto(new ByteArrayInputStream(zip), modelDir));
+    }
+
+    /** Monta um zip em memoria com um arquivo de uma linha para cada nome. */
+    private static byte[] zipWith(String... names) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (String name : names) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.write(name.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return out.toByteArray();
     }
 
     @Test

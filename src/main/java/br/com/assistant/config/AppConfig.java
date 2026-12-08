@@ -1,5 +1,7 @@
 package br.com.assistant.config;
 
+import br.com.assistant.transcription.NvidiaSpeechToText;
+
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -19,7 +21,7 @@ import java.util.stream.Collectors;
  * @param bot           regras de funcionamento do bot
  * @param headless      true para rodar o navegador sem janela (só pelo terminal)
  * @param debugDom      true para gravar o HTML da conversa em session/dom-dump.html (diagnóstico)
- * @param transcription chaves e opções dos provedores de transcrição (Gemini e Groq)
+ * @param transcription chaves e opções dos provedores de transcrição (NVIDIA e Vosk)
  */
 public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                         boolean headless, boolean debugDom, TranscriptionSettings transcription) {
@@ -31,28 +33,23 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
     /**
      * Configuração da transcrição de áudio.
      *
-     * @param geminiApiKey chave do Gemini (principal). Vazia = desativado.
-     * @param geminiModel  nome do modelo do Gemini (ex.: gemini-3.8-flash)
-     * @param groqApiKey   chave do Groq (opcional). Vazia = desativado.
-     * @param groqModel    nome do modelo do Groq (ex.: whisper-large-v3-turbo)
+     * @param nvidiaApiKey   chave da NVIDIA (principal). Vazia = desativado.
+     * @param nvidiaEndpoint endereço do serviço de voz da NVIDIA
+     * @param nvidiaLanguage código do idioma enviado à NVIDIA (ex.: pt-BR)
      * @param cooldown     tempo que um provedor fica pausado depois de uma falha temporária
      * @param voskEnabled  true para transcrever na própria máquina, sem internet
      * @param voskModelDir pasta onde fica o modelo de voz do Vosk
      * @param voskModelUrl endereço do modelo, baixado automaticamente na primeira execução
      */
-    public record TranscriptionSettings(String geminiApiKey, String geminiModel,
-                                        String groqApiKey, String groqModel, Duration cooldown,
+    public record TranscriptionSettings(String nvidiaApiKey, String nvidiaEndpoint,
+                                        String nvidiaLanguage, Duration cooldown,
                                         boolean voskEnabled, Path voskModelDir, String voskModelUrl) {
-        public boolean geminiEnabled() {
-            return geminiApiKey != null && !geminiApiKey.isBlank();
-        }
-
-        public boolean groqEnabled() {
-            return groqApiKey != null && !groqApiKey.isBlank();
+        public boolean nvidiaEnabled() {
+            return nvidiaApiKey != null && !nvidiaApiKey.isBlank();
         }
 
         public boolean anyEnabled() {
-            return geminiEnabled() || groqEnabled() || voskEnabled;
+            return nvidiaEnabled() || voskEnabled;
         }
     }
 
@@ -99,10 +96,9 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
         boolean debugDom = Boolean.parseBoolean(props.getProperty("bot.debug-dom", "false").trim());
 
         TranscriptionSettings transcription = new TranscriptionSettings(
-                props.getProperty("gemini.api-key", "").trim(),
-                props.getProperty("gemini.model", "gemini-3.8-flash").trim(),
-                props.getProperty("groq.api-key", "").trim(),
-                props.getProperty("groq.model", "whisper-large-v3-turbo").trim(),
+                props.getProperty("nvidia.api-key", "").trim(),
+                props.getProperty("nvidia.endpoint", NvidiaSpeechToText.DEFAULT_ENDPOINT).trim(),
+                props.getProperty("nvidia.language", NvidiaSpeechToText.DEFAULT_LANGUAGE).trim(),
                 Duration.ofSeconds(parseLong(props.getProperty("transcription.cooldown-seconds", "60"))),
                 Boolean.parseBoolean(props.getProperty("vosk.enabled", "true").trim()),
                 Path.of(props.getProperty("vosk.model-dir", "models/vosk-pt").trim()),

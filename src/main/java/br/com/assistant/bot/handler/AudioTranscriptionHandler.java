@@ -27,7 +27,8 @@ public class AudioTranscriptionHandler implements MessageHandler {
     @Override
     public String handle(IncomingMessage message) {
         if (speechToText == null) {
-            return "Transcrição de áudio não configurada. Adicione a chave do Gemini no config.properties.";
+            return "Transcrição de áudio não configurada. Preencha nvidia.api-key ou deixe"
+                    + " vosk.enabled=true no config.properties.";
         }
         AudioAttachment audio = message.audio().orElse(null);
         if (audio == null) {

@@ -4,11 +4,11 @@ import br.com.assistant.messaging.AudioAttachment;
 
 /**
  * Converte um arquivo de áudio em texto (padrão Strategy).
- * Diferentes provedores (Groq, Gemini, …) implementam a mesma interface.
+ * Diferentes provedores (NVIDIA, Vosk, …) implementam a mesma interface.
  */
 public interface SpeechToText {
 
-    /** Nome curto do provedor, usado nos logs. Ex.: "groq", "gemini". */
+    /** Nome curto do provedor, usado nos logs. Ex.: "nvidia", "vosk". */
     String name();
 
     /**

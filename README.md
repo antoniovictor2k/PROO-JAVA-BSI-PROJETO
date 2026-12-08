@@ -8,7 +8,7 @@ fornecedores (Equatorial e outros) no lugar dele, devolvendo a resposta em texto
 ## Status
 
 - [x] **Parte 1** — Conexão com o WhatsApp (Selenium + WhatsApp Web) e bot de comandos
-- [x] **Parte 2** — Transcrição de áudio (Gemini principal; Groq opcional como reserva)
+- [x] **Parte 2** — Transcrição de áudio (NVIDIA principal; Vosk local como reserva)
 - [ ] Parte 3 — IA (respostas inteligentes)
 - [ ] Parte 4 — Áudio de saída (voz)
 - [ ] Parte 5 — Fornecedores (Equatorial + 2)
@@ -18,7 +18,7 @@ fornecedores (Equatorial e outros) no lugar dele, devolvendo a resposta em texto
 
 - Java 21 ou mais novo (JDK)
 - Google Chrome (Windows ou macOS). Opcional: Microsoft Edge
-- Cerca de 2 GB livres em disco para o modelo de voz, baixado na primeira execução
+- Cerca de 400 MB livres em disco para o modelo de voz, baixado na primeira execução
   (ou 50 MB, trocando pelo modelo pequeno em `vosk.model-url`)
 
 Não precisa instalar o Maven: o projeto usa o **Maven Wrapper** (`mvnw`), que baixa o Maven
@@ -40,37 +40,41 @@ Para a transcrição de áudio você tem duas opções. **Não é preciso config
 começar: por padrão o bot transcreve na própria máquina.
 
 **Opção 1 — local, sem chave (padrão).** O bot usa o [Vosk](https://alphacephei.com/vosk/),
-que roda offline. Na primeira execução ele baixa sozinho o modelo de português (~1,7 GB) para a
-pasta `models/`, mostrando o progresso no log. Não precisa de internet depois disso, nem de conta,
-nem de cartão. Para desligar, use `vosk.enabled=false`.
+que roda offline. Na primeira execução ele baixa sozinho o modelo de português para a pasta
+`models/`, mostrando o progresso no log: são 1,7 GB de download, dos quais ficam cerca de 350 MB
+em disco (a pasta `rescore/` é descartada, veja abaixo). Não precisa de internet depois disso,
+nem de conta, nem de cartão. Para desligar, use `vosk.enabled=false`.
 
 Se o disco ou a memória forem curtos, dá para usar o modelo pequeno (~31 MB) apontando
 `vosk.model-url` para ele — o exemplo está comentado no `config.example.properties`. Ele cabe em
 qualquer máquina, mas erra bem mais palavras. Ao trocar essa linha o bot apaga o modelo antigo
 e baixa o novo sozinho.
 
+O arquivo `rescore/G.carpa` que vem no modelo não é instalado. Ele serve apenas para reavaliar
+as hipóteses no fim do reconhecimento, mas passa de 2 GB, e o leitor de ARPA do Kaldi falha ao
+abrir um arquivo desse tamanho (`ConstArpaLm <LmStates> section reading failed`), derrubando o
+modelo inteiro. Sem ele o reconhecimento funciona bem e o modelo ocupa 350 MB em vez de 2,6 GB.
+
 Nenhum reconhecedor acerta sempre. Para ajudar, o bot deixa todo áudio no mesmo volume antes de
 reconhecer (áudio baixo é a maior causa de palavra trocada) e, quando o Vosk indica pouca
 confiança no que ouviu, a resposta vem com o aviso `(não tenho certeza do que ouvi)` em vez de
 entregar uma frase errada com cara de certeza.
 
-**Opção 2 — na nuvem, com chave.** Transcreve melhor, mas depende de uma conta com crédito:
+**Opção 2 — na nuvem, com a NVIDIA.** Transcreve bem melhor, principalmente números ditados
+dígito a dígito. Pegue a chave em [build.nvidia.com](https://build.nvidia.com) (botão
+*Get API Key*) e cole em `nvidia.api-key`.
 
-- **Gemini (principal, recomendado).** Pegue a chave gratuita em
-  [aistudio.google.com/apikey](https://aistudio.google.com/apikey) e cole em `gemini.api-key`.
-  Opcionalmente ajuste `gemini.model` (padrão: `gemini-3.8-flash`).
-- **Groq (opcional, reserva).** Pegue a chave gratuita em
-  [console.groq.com/keys](https://console.groq.com/keys) e cole em `groq.api-key`.
-  Se preenchida, entra como fallback quando o Gemini falhar (quota, 5xx, timeout).
-  Padrão do modelo: `whisper-large-v3-turbo`.
+Use `nvidia.language=pt-PT`, que já é o padrão: o modelo Parakeet hospedado é do conjunto
+europeu de idiomas e recusa `pt-BR` com `HTTP 404 Model not found for language pt-BR`. Ele
+entende bem o português do Brasil e devolve os números já em algarismos.
 
 Erros temporários do servidor (429 de limite, 503 de sobrecarga) são repetidos automaticamente
-até 4 vezes, com espera crescente (1,5s, 3s, 6s). Erros permanentes (chave inválida, modelo
-inexistente) não são repetidos: o motivo aparece na própria resposta do bot.
+até 4 vezes, com espera crescente (1,5s, 3s, 6s). Erros permanentes (chave inválida, idioma sem
+modelo) não são repetidos: o motivo aparece na própria resposta do bot.
 
-Quando mais de uma opção está ativa, elas são tentadas em ordem: Gemini, Groq e, por último,
-o Vosk local. Se o serviço na nuvem falhar (sem crédito, fora do ar), o bot cai sozinho para a
-transcrição local e continua funcionando.
+Com as duas opções ativas, a NVIDIA é tentada primeiro e o Vosk local fica de reserva. Se a
+nuvem falhar (sem crédito, fora do ar, sem internet), o bot cai sozinho para a transcrição
+local e continua funcionando.
 
 ### 2. Rodar
 
@@ -140,13 +144,17 @@ src/main/java/br/com/assistant
 │   │   ├── CommandHandler              # trata textos iniciados com o prefixo
 │   │   └── AudioTranscriptionHandler   # trata mensagens de voz
 │   └── policy/                  # quem pode usar o bot
+├── text/                         # tratamento do texto reconhecido
+│   ├── SpokenNumbers                 # número por extenso vira algarismo
+│   └── Cpf                           # valida e formata CPF
 └── transcription/               # transcrição de áudio
     ├── SpeechToText                  # contrato (Strategy)
-    ├── GeminiSpeechToText            # principal (gemini-3.8-flash)
-    ├── GroqSpeechToText              # opcional (Whisper)
+    ├── NvidiaSpeechToText            # principal (Parakeet, build.nvidia.com)
+    ├── NormalizingSpeechToText       # põe os números no mesmo formato, venha de onde vier
     ├── FallbackSpeechToText          # encadeia provedores com circuit breaker
     ├── RetryingSpeechToText          # repete em erros temporários (429, 503, timeout)
     ├── VoskSpeechToText              # transcrição offline, sem chave
+    ├── VoskNumberSearch              # escolhe a hipótese em que o CPF fecha a conta
     └── VoskModelDownloader           # baixa o modelo de português na 1ª execução
 ```
 
@@ -159,11 +167,13 @@ src/main/java/br/com/assistant
 | Factory | `BrowserFactory` | Cria o navegador certo a partir da configuração |
 | Observer | `MessageListener`, avisado pelo `SeleniumWhatsAppClient` | Quem recebe a mensagem não depende de quem a entrega |
 | Command | `Command` + `CommandRegistry` | Novo comando = nova classe, sem alterar o `Bot` |
-| Strategy | `AccessPolicy` / `OwnerOnlyPolicy` e `SpeechToText` (Gemini, Groq) | Regras de acesso e provedores de transcrição intercambiáveis |
+| Strategy | `AccessPolicy` / `OwnerOnlyPolicy` e `SpeechToText` (NVIDIA, Vosk) | Regras de acesso e provedores de transcrição intercambiáveis |
 | Chain of Responsibility | `MessageHandler` + `CommandHandler` / `AudioTranscriptionHandler` | Adicionar novos tipos de mensagem sem alterar o `Bot` |
 | Circuit Breaker (simples) | `FallbackSpeechToText` | Pausar um provedor por 60s depois de 429/5xx/timeout e tentar o próximo |
 | Decorator | `RetryingSpeechToText` | Repetir a chamada em falhas temporárias sem alterar os provedores |
+| Decorator | `NormalizingSpeechToText` | Padronizar os números do texto sem alterar os provedores |
 | Adapter | `AudioConverter`, implementado pelo `SeleniumWhatsAppClient` | Converter OGG/Opus em WAV usando o navegador, sem biblioteca extra |
+| Specification | `Cpf.isValid` usado por `VoskNumberSearch` | A regra do dígito verificador escolhe entre as hipóteses do reconhecedor |
 
 ## Convenções
 
@@ -184,5 +194,15 @@ src/main/java/br/com/assistant
   decodifica sozinho. Em vez de somar uma biblioteca, o bot pede a conversão para WAV 16 kHz mono
   ao próprio Chrome, pela Web Audio API (`AudioConverter`). O modelo do Vosk fica em `models/`,
   fora do repositório.
+- **Números falados:** o reconhecedor sempre devolve número por extenso ("cento e vinte e três"),
+  então o texto passa pelo `SpokenNumbers` antes de virar resposta. Palavras que raramente são
+  número quando sozinhas (`um`, `uma`, `meia`) continuam palavras: "me liga um dia" não vira
+  "me liga 1 dia".
+- **CPF ditado dígito a dígito** é o caso em que o Vosk mais erra, porque prefere a palavra comum
+  à rara e troca "um" por "onze" ou "dois" por "dos". Quando a frase cita CPF ou traz uma
+  sequência longa de algarismos, o bot roda o reconhecimento de novo pedindo 10 hipóteses e fica
+  com a primeira em que os dígitos verificadores fecham a conta (`VoskNumberSearch`). A hipótese
+  certa costuma estar na lista; ela só não é a mais bem pontuada. Nas frases sem número a segunda
+  passada não acontece, então nada fica mais lento.
 - Para ver mais detalhes no terminal, troque o nível de log para `debug` em
   `src/main/resources/simplelogger.properties`.

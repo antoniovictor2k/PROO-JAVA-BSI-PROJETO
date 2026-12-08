@@ -4,19 +4,21 @@ import br.com.assistant.config.AppConfig;
 import br.com.assistant.config.AppConfig.TranscriptionSettings;
 import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.AudioConverter;
+import br.com.assistant.transcription.NvidiaSpeechToText;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Garante que a montagem do pipeline de transcrição no {@link App} responde aos três cenários pedidos:
- * só Gemini, Gemini + Groq, nenhuma chave.
+ * Garante que a montagem do pipeline de transcrição no {@link App} responde aos cenários
+ * possíveis: só NVIDIA, NVIDIA com o Vosk de reserva, e nada configurado.
  */
 class TranscriptionWiringTest {
 
@@ -35,53 +37,36 @@ class TranscriptionWiringTest {
         return m.invoke(null, settings, CONVERTER);
     }
 
+    private static String nameOf(Object speechToText) throws Exception {
+        return (String) speechToText.getClass().getMethod("name").invoke(speechToText);
+    }
+
     private static TranscriptionSettings loadFrom(Properties props) {
         props.setProperty("bot.self-number", "5582999999999");
-        // Sem o modelo local: os testes não devem baixar 31 MB nem depender de internet.
+        // Sem o modelo local: os testes não devem baixar nada nem depender de internet.
         props.putIfAbsent("vosk.enabled", "false");
-        AppConfig config = AppConfig.fromProperties(props);
-        return config.transcription();
+        return AppConfig.fromProperties(props).transcription();
     }
 
     @Test
-    void onlyGemini() throws Exception {
+    void onlyNvidia() throws Exception {
         Properties props = new Properties();
-        props.setProperty("gemini.api-key", "chave-gemini");
+        props.setProperty("nvidia.api-key", "chave-nvidia");
 
         TranscriptionSettings t = loadFrom(props);
-        assertTrue(t.geminiEnabled());
-        assertTrue(!t.groqEnabled());
+        assertTrue(t.nvidiaEnabled());
 
         Object stt = buildSpeechToText(t);
         assertNotNull(stt);
-        assertEquals("gemini", stt.getClass().getMethod("name").invoke(stt));
+        assertEquals("nvidia", nameOf(stt));
     }
 
     @Test
-    void geminiPlusGroqBuildsFallbackChain() throws Exception {
-        Properties props = new Properties();
-        props.setProperty("gemini.api-key", "chave-gemini");
-        props.setProperty("groq.api-key", "chave-groq");
-
-        TranscriptionSettings t = loadFrom(props);
-        assertTrue(t.geminiEnabled());
-        assertTrue(t.groqEnabled());
-
-        Object stt = buildSpeechToText(t);
-        assertNotNull(stt);
-        String name = (String) stt.getClass().getMethod("name").invoke(stt);
-        // O nome do fallback lista os provedores na ordem: gemini primeiro, groq depois.
-        assertTrue(name.startsWith("fallback("));
-        assertTrue(name.indexOf("gemini") < name.indexOf("groq"));
-    }
-
-    @Test
-    void noKeysDisablesTranscription() throws Exception {
+    void noKeyAndNoLocalModelDisablesTranscription() throws Exception {
         TranscriptionSettings t = loadFrom(new Properties());
-        assertTrue(!t.anyEnabled());
+        assertFalse(t.anyEnabled());
 
-        Object stt = buildSpeechToText(t);
-        assertNull(stt);
+        assertNull(buildSpeechToText(t));
     }
 
     @Test
@@ -94,5 +79,15 @@ class TranscriptionWiringTest {
         assertTrue(t.voskEnabled());
         assertTrue(t.anyEnabled());
         assertEquals(AppConfig.DEFAULT_VOSK_MODEL_URL, t.voskModelUrl());
+    }
+
+    @Test
+    void usesPortugalAsTheDefaultLanguage() {
+        Properties props = new Properties();
+        props.setProperty("nvidia.api-key", "chave-nvidia");
+
+        // O modelo hospedado recusa pt-BR com HTTP 404.
+        assertEquals(NvidiaSpeechToText.DEFAULT_LANGUAGE, loadFrom(props).nvidiaLanguage());
+        assertEquals("pt-PT", NvidiaSpeechToText.DEFAULT_LANGUAGE);
     }
 }

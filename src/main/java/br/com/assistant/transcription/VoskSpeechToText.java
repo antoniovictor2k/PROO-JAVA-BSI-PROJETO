@@ -3,6 +3,8 @@ package br.com.assistant.transcription;
 import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.AudioConversionException;
 import br.com.assistant.messaging.AudioConverter;
+import br.com.assistant.text.Cpf;
+import br.com.assistant.text.SpokenNumbers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -35,6 +37,9 @@ public class VoskSpeechToText implements SpeechToText {
 
     /** Pedaços enviados ao reconhecedor por vez. */
     private static final int CHUNK_SIZE = 4_096;
+
+    /** Hipóteses pedidas ao reconhecedor quando a frase parece ter um documento. */
+    private static final int MAX_ALTERNATIVES = 10;
 
     /**
      * Abaixo disso o reconhecedor estava chutando, e vale avisar em vez de entregar a
@@ -71,17 +76,13 @@ public class VoskSpeechToText implements SpeechToText {
         try (Recognizer recognizer = new Recognizer(model(), AudioConverter.SAMPLE_RATE)) {
             // Pede a confiança palavra por palavra, para saber quando o resultado é chute.
             recognizer.setWords(true);
-            for (int offset = 0; offset < pcm.length; offset += CHUNK_SIZE) {
-                int length = Math.min(CHUNK_SIZE, pcm.length - offset);
-                byte[] chunk = new byte[length];
-                System.arraycopy(pcm, offset, chunk, 0, length);
-                recognizer.acceptWaveForm(chunk, length);
-            }
+            feed(recognizer, pcm);
             JsonNode result = JSON.readTree(recognizer.getFinalResult());
-            String text = result.path("text").asText("").strip();
-            if (text.isBlank()) {
+            String heard = result.path("text").asText("").strip();
+            if (heard.isBlank()) {
                 throw new TranscriptionException("Não entendi nada no áudio", false);
             }
+            String text = Cpf.format(numbersOf(heard, pcm));
             double confidence = averageConfidence(result);
             log.debug("Transcrição local: \"{}\" (confiança {})", text, confidence);
             if (confidence >= 0 && confidence < LOW_CONFIDENCE) {
@@ -97,6 +98,38 @@ public class VoskSpeechToText implements SpeechToText {
                 throw te;
             }
             throw new TranscriptionException("Falha no reconhecimento local: " + e.getMessage(), false, e);
+        }
+    }
+
+    /**
+     * Escreve os números com algarismos e, se a frase parecer ter um documento, procura
+     * entre as hipóteses do reconhecedor uma em que o CPF feche a conta.
+     */
+    private String numbersOf(String heard, byte[] pcm) throws IOException {
+        String text = SpokenNumbers.toDigits(heard);
+        if (!VoskNumberSearch.looksLikeDocument(text)) {
+            return text;
+        }
+        log.debug("A frase parece ter um documento: conferindo as hipóteses do reconhecedor");
+        return VoskNumberSearch.firstWithValidCpf(alternatives(pcm)).orElse(text);
+    }
+
+    /** Roda o reconhecimento de novo pedindo várias hipóteses em vez de uma só. */
+    private JsonNode alternatives(byte[] pcm) throws IOException {
+        try (Recognizer recognizer = new Recognizer(model(), AudioConverter.SAMPLE_RATE)) {
+            recognizer.setMaxAlternatives(MAX_ALTERNATIVES);
+            feed(recognizer, pcm);
+            return JSON.readTree(recognizer.getFinalResult()).path("alternatives");
+        }
+    }
+
+    /** Entrega o áudio ao reconhecedor em pedaços. */
+    private static void feed(Recognizer recognizer, byte[] pcm) {
+        for (int offset = 0; offset < pcm.length; offset += CHUNK_SIZE) {
+            int length = Math.min(CHUNK_SIZE, pcm.length - offset);
+            byte[] chunk = new byte[length];
+            System.arraycopy(pcm, offset, chunk, 0, length);
+            recognizer.acceptWaveForm(chunk, length);
         }
     }
 

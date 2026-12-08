@@ -15,8 +15,8 @@ import br.com.assistant.config.PhoneNumbers;
 import br.com.assistant.messaging.AudioConverter;
 import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
 import br.com.assistant.transcription.FallbackSpeechToText;
-import br.com.assistant.transcription.GeminiSpeechToText;
-import br.com.assistant.transcription.GroqSpeechToText;
+import br.com.assistant.transcription.NormalizingSpeechToText;
+import br.com.assistant.transcription.NvidiaSpeechToText;
 import br.com.assistant.transcription.RetryingSpeechToText;
 import br.com.assistant.transcription.SpeechToText;
 import br.com.assistant.transcription.VoskModelDownloader;
@@ -68,9 +68,9 @@ public final class App {
 
     /**
      * Monta o pipeline de transcrição conforme as chaves configuradas.
-     * - Gemini é o principal.
-     * - Groq, se configurado, entra depois como reserva.
-     * - Sem chaves, devolve {@code null} e o handler responde com o aviso.
+     * - NVIDIA é o principal, quando a chave está preenchida.
+     * - Vosk entra como reserva: roda na própria máquina, sem internet.
+     * - Sem nenhum dos dois, devolve {@code null} e o handler responde com o aviso.
      */
     /** Tentativas por provedor quando a falha é temporária (429 / 503 / timeout). */
     private static final int TRANSCRIPTION_ATTEMPTS = 4;
@@ -85,11 +85,9 @@ public final class App {
 
     private static SpeechToText buildSpeechToText(TranscriptionSettings t, AudioConverter converter) {
         List<SpeechToText> providers = new ArrayList<>();
-        if (t.geminiEnabled()) {
-            providers.add(withRetry(new GeminiSpeechToText(t.geminiApiKey(), t.geminiModel())));
-        }
-        if (t.groqEnabled()) {
-            providers.add(withRetry(new GroqSpeechToText(t.groqApiKey(), t.groqModel())));
+        if (t.nvidiaEnabled()) {
+            providers.add(withRetry(new NvidiaSpeechToText(
+                    t.nvidiaApiKey(), t.nvidiaEndpoint(), t.nvidiaLanguage(), converter)));
         }
         // Reserva final: roda na própria máquina, sem internet e sem chave.
         if (t.voskEnabled() && VoskModelDownloader.ensureModel(t.voskModelDir(), t.voskModelUrl())) {
@@ -101,6 +99,10 @@ public final class App {
         }
         String names = providers.stream().map(SpeechToText::name).reduce((a, b) -> a + " + " + b).orElse("");
         log.info("Transcrição ativa: {}", names);
-        return providers.size() == 1 ? providers.get(0) : new FallbackSpeechToText(providers, t.cooldown());
+        SpeechToText chosen = providers.size() == 1
+                ? providers.get(0)
+                : new FallbackSpeechToText(providers, t.cooldown());
+        // Cada provedor escreve número de um jeito; aqui todos saem no mesmo formato.
+        return new NormalizingSpeechToText(chosen);
     }
 }

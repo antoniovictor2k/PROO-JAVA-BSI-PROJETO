@@ -43,6 +43,17 @@ public final class VoskModelDownloader {
     /** De quanto em quanto baixado o progresso aparece no log. */
     private static final long PROGRESS_STEP_BYTES = 25L * 1024 * 1024;
 
+    /**
+     * Pasta do modelo que é descartada ao descompactar.
+     *
+     * Ela guarda um modelo de linguagem extra (G.carpa), usado só para reavaliar as
+     * hipóteses no fim do reconhecimento. No modelo grande de português esse arquivo passa
+     * de 2 GB, e o leitor de ARPA do Kaldi falha ao abri-lo ("ConstArpaLm section reading
+     * failed"), derrubando o modelo inteiro. Sem ele o reconhecimento funciona bem e o
+     * modelo ocupa cerca de 350 MB em vez de 2,6 GB.
+     */
+    private static final String DISCARDED_FOLDER = "rescore/";
+
     private VoskModelDownloader() {
     }
 
@@ -57,6 +68,7 @@ public final class VoskModelDownloader {
             return false;
         }
         if (url.equals(installedUrl(modelDir))) {
+            discardUnusableFolder(modelDir);
             return true;
         }
         try {
@@ -103,6 +115,20 @@ public final class VoskModelDownloader {
             unzipInto(body, modelDir);
         }
         log.info("Download concluído. Descompactado em {}", modelDir.toAbsolutePath());
+    }
+
+    /** Apaga a pasta descartada de um modelo que foi baixado antes desta regra existir. */
+    private static void discardUnusableFolder(Path modelDir) {
+        Path folder = modelDir.resolve(DISCARDED_FOLDER.replace("/", ""));
+        if (!Files.isDirectory(folder)) {
+            return;
+        }
+        try {
+            log.info("Removendo {}: o modelo não usa essa pasta e ela ocupa muito disco.", folder);
+            deleteTree(folder);
+        } catch (IOException e) {
+            log.warn("Não consegui remover {}: {}", folder, e.getMessage());
+        }
     }
 
     /** Endereço do modelo já instalado, ou null se não houver nenhum pronto. */
@@ -186,13 +212,13 @@ public final class VoskModelDownloader {
      * Descompacta o zip direto em {@code target}, descartando a pasta raiz que o arquivo
      * traz dentro (ex.: "vosk-model-small-pt-0.3/am/final.mdl" vira "am/final.mdl").
      */
-    private static void unzipInto(InputStream zipStream, Path target) throws IOException {
+    static void unzipInto(InputStream zipStream, Path target) throws IOException {
         Path root = target.toAbsolutePath().normalize();
         try (ZipInputStream zip = new ZipInputStream(zipStream)) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String relative = stripFirstFolder(entry.getName());
-                if (relative.isEmpty()) {
+                if (relative.isEmpty() || relative.startsWith(DISCARDED_FOLDER)) {
                     continue;
                 }
                 Path destination = root.resolve(relative).normalize();
