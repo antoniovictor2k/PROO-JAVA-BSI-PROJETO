@@ -18,4 +18,13 @@ public interface AudioConverter {
      * @throws AudioConversionException se o áudio não puder ser convertido
      */
     AudioAttachment toWav16kMono(AudioAttachment source);
+
+    /**
+     * Devolve o áudio em OGG/Opus, o formato das mensagens de voz do WhatsApp e do Telegram.
+     *
+     * @throws AudioConversionException se o áudio não puder ser convertido
+     */
+    default AudioAttachment toOggOpus(AudioAttachment source) {
+        throw new AudioConversionException("Este conversor não gera OGG/Opus");
+    }
 }

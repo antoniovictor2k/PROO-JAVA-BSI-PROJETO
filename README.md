@@ -76,6 +76,40 @@ Com as duas opções ativas, a NVIDIA é tentada primeiro e o Vosk local fica de
 nuvem falhar (sem crédito, fora do ar, sem internet), o bot cai sozinho para a transcrição
 local e continua funcionando.
 
+#### Canal com os clientes: WhatsApp ou Telegram
+
+Por padrão os clientes falam com o bot pelo WhatsApp Web (`bot.channel=whatsapp`). Com
+`bot.channel=telegram`, eles falam pelo **Telegram**, e o WhatsApp Web fica aberto em segundo
+plano, sem responder ninguém: por enquanto ele só empresta o navegador para converter os
+áudios, e depois vai ser o canal com as empresas.
+
+O Telegram usa a API oficial de bots, sem navegador. Por isso o áudio chega como mensagem de
+voz de verdade, em menos de um segundo, e o cliente vê "digitando..." ou "gravando áudio..."
+enquanto o bot trabalha. Cada cliente é atendido na sua própria fila, então dois clientes ao
+mesmo tempo não esperam um pelo outro, e o nome do contato aparece nas falas.
+
+Para ativar:
+
+1. No Telegram, abra o **@BotFather**, mande `/newbot`, escolha o nome e o usuário do bot e
+   copie o token.
+2. No `config.properties`: `bot.channel=telegram` e `telegram.bot-token=<token>`.
+3. Rode o bot. O WhatsApp Web abre primeiro (QR Code na primeira vez); quando aparecer
+   "Telegram conectado como @seu_bot", mande uma mensagem para ele.
+
+Com `telegram.allowed-chats` vazio, qualquer pessoa que achar o bot consegue usá-lo. Para
+restringir, coloque os chat ids autorizados, separados por vírgula: o chat id de quem fala com o
+bot aparece no log (`Telegram: mensagem de Fulano (conversa 123456789)`). O token é um segredo:
+fica só no `config.properties` e nunca aparece no log.
+
+#### Ponte com a Equatorial (Telegram ↔ WhatsApp)
+
+Com `bot.channel=telegram` e `equatorial.whatsapp` preenchido, o WhatsApp Web fica aberto na
+conversa com a Equatorial. No Telegram, `/equatorial <texto>` manda o texto para o robô dela
+no WhatsApp, e o que ela responder volta para o Telegram. É o primeiro passo da Parte 5: a
+conversa inteira fica registrada em `session/conversa-equatorial.txt` (fora do Git, porque tem
+dados pessoais como CPF), e esse registro é a base para o Tonhão seguir o roteiro da Equatorial
+sozinho no lugar da empresa simulada.
+
 #### Conversa (o Tonhão)
 
 O bot não repete mais o que o cliente disse: ele **conversa**, seguindo o roteiro do Tonhão.
@@ -200,6 +234,8 @@ src/main/java/br/com/assistant
 │   ├── AudioAttachment              # bytes + mime do áudio recebido
 │   ├── AudioConverter               # contrato: converter para WAV 16 kHz mono
 │   ├── OggOpusWriter                # embala pacotes Opus em OGG, o formato de voz do WhatsApp
+│   ├── telegram/
+│   │   └── TelegramClient               # clientes pelo Telegram (API oficial de bots)
 │   └── selenium/                    # WhatsApp Web via Selenium
 │       ├── SeleniumWhatsAppClient       # fluxo: login, leitura, envio e download de áudio
 │       ├── WhatsAppWebPage              # seletores e ações da página (Page Object)
@@ -213,6 +249,8 @@ src/main/java/br/com/assistant
 │   │   ├── ConversationHandler         # conversa: textos comuns e mensagens de voz
 │   │   └── AudioTranscriptionHandler   # só transcreve e repete (versão anterior)
 │   └── policy/                  # quem pode usar o bot
+├── company/
+│   └── CompanyBridge                 # ponte Telegram ↔ WhatsApp com a empresa
 ├── conversation/                 # o Tonhão: roteiro e conversa
 │   ├── Assistant                     # conduz a conversa (máquina de estados)
 │   ├── Conversation                  # estado da conversa com cada contato
@@ -248,12 +286,13 @@ src/main/java/br/com/assistant
 
 | Padrão | Onde | Por quê |
 |---|---|---|
-| Adapter | `MessagingGateway` implementado por `SeleniumWhatsAppClient` | Trocar a forma de conexão sem mexer no bot |
+| Adapter | `MessagingGateway` implementado por `SeleniumWhatsAppClient` e `TelegramClient` | Trocar a forma de conexão sem mexer no bot |
 | Page Object | `WhatsAppWebPage` | Seletores do site isolados numa classe só |
 | Factory | `BrowserFactory` | Cria o navegador certo a partir da configuração |
 | Observer | `MessageListener`, avisado pelo `SeleniumWhatsAppClient` | Quem recebe a mensagem não depende de quem a entrega |
+| Observer | `CompanyBridge`, avisada das mensagens da empresa no WhatsApp | A ponte repassa as respostas sem o cliente do WhatsApp conhecer o Telegram |
 | Command | `Command` + `CommandRegistry` | Novo comando = nova classe, sem alterar o `Bot` |
-| Strategy | `AccessPolicy` / `OwnerOnlyPolicy` e `SpeechToText` (NVIDIA, Vosk) | Regras de acesso e provedores de transcrição intercambiáveis |
+| Strategy | `AccessPolicy` (`OwnerOnlyPolicy` no WhatsApp, `AllowedChatsPolicy` no Telegram) e `SpeechToText` (NVIDIA, Vosk) | Regras de acesso e provedores de transcrição intercambiáveis |
 | Chain of Responsibility | `MessageHandler` + `CommandHandler` / `ConversationHandler` | Adicionar novos tipos de mensagem sem alterar o `Bot` |
 | Circuit Breaker (simples) | `FallbackSpeechToText` | Pausar um provedor por 60s depois de 429/5xx/timeout e tentar o próximo |
 | Decorator | `RetryingSpeechToText` | Repetir a chamada em falhas temporárias sem alterar os provedores |

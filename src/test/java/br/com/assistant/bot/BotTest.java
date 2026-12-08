@@ -304,8 +304,7 @@ class BotTest {
         assertEquals(2, gateway.sent.size());
         assertEquals("⏳ _Só um instante._", gateway.sent.get(0)[1]);
         assertTrue(gateway.sent.get(1)[1].contains("segunda via"), gateway.sent.get(1)[1]);
-        assertEquals("Só um instante.", spoken.get(0));
-        assertEquals(2, gateway.audios.size());
+        assertEquals(1, gateway.audios.size(), "o aviso vai só por escrito, para não atrasar a resposta");
     }
 
     @Test

@@ -92,8 +92,11 @@ public class Bot implements MessageListener {
     }
 
     /**
-     * Ao receber um áudio, avisa que está analisando (texto e áudio prontos) enquanto a
-     * transcrição e a IA trabalham em paralelo. Quem mandou o áudio não fica no vácuo.
+     * Ao receber um áudio, avisa por escrito que está analisando, enquanto a transcrição e a
+     * IA trabalham em paralelo. Quem mandou o áudio não fica no vácuo.
+     *
+     * <p>O aviso vai só por escrito: enviar um áudio pelo WhatsApp Web leva alguns segundos,
+     * e esse tempo atrasaria a resposta de verdade, que já chega com áudio.
      */
     public void announceWaitWith(Supplier<String> notice) {
         this.waitNotice = notice;
@@ -103,16 +106,13 @@ public class Bot implements MessageListener {
         CompletableFuture<Reply> working = CompletableFuture.supplyAsync(() -> runHandler(handler, message));
         if (accessPolicy.isAllowed(message)) {
             String target = replyTarget(message);
-            String notice = waitNotice.get();
-            CompletableFuture<AudioAttachment> audio = startSpeaking(notice);
-            String text = "⏳ _" + notice + "_";
+            String text = "⏳ _" + waitNotice.get() + "_";
             sentTexts.add(normalize(text));
             try {
                 gateway.sendText(target, text);
             } catch (RuntimeException e) {
                 log.warn("Não consegui mandar o aviso de espera: {}", e.getMessage());
             }
-            sendSpoken(target, audio);
         }
         return working.join();
     }
@@ -142,7 +142,7 @@ public class Bot implements MessageListener {
      * e segue, em vez de transformar um extra em erro para quem mandou a mensagem.
      */
     private CompletableFuture<AudioAttachment> startSpeaking(String reply) {
-        if (voice == null) {
+        if (voice == null || reply == null || reply.isBlank()) {
             return null;
         }
         String text = spoken(reply);

@@ -6,9 +6,12 @@ import br.com.assistant.bot.command.EchoCommand;
 import br.com.assistant.bot.command.HelpCommand;
 import br.com.assistant.bot.command.PingCommand;
 import br.com.assistant.bot.handler.CommandHandler;
+import br.com.assistant.bot.handler.CompanyBridgeHandler;
 import br.com.assistant.bot.handler.ConversationHandler;
 import br.com.assistant.bot.handler.MessageHandler;
+import br.com.assistant.bot.policy.AllowedChatsPolicy;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
+import br.com.assistant.company.CompanyBridge;
 import br.com.assistant.config.AppConfig;
 import br.com.assistant.config.AppConfig.AiSettings;
 import br.com.assistant.config.AppConfig.TranscriptionSettings;
@@ -23,7 +26,9 @@ import br.com.assistant.conversation.Moment;
 import br.com.assistant.conversation.PhraseBook;
 import br.com.assistant.conversation.SimulatedCompanyService;
 import br.com.assistant.messaging.AudioConverter;
+import br.com.assistant.messaging.MessageListener;
 import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
+import br.com.assistant.messaging.telegram.TelegramClient;
 import br.com.assistant.speech.AzureTextToSpeech;
 import br.com.assistant.speech.CachingTextToSpeech;
 import br.com.assistant.speech.FallbackTextToSpeech;
@@ -57,8 +62,12 @@ public final class App {
     public static void main(String[] args) {
         AppConfig config = AppConfig.load(Path.of("config.properties"));
 
+        // Com a ponte ligada, o WhatsApp fica de olho na conversa com a empresa, não na sua.
+        String watched = config.telegram().bridgeEnabled()
+                ? config.telegram().equatorialWhatsapp()
+                : config.bot().selfNumber();
         SeleniumWhatsAppClient whatsapp = new SeleniumWhatsAppClient(
-                config.browser(), config.sessionDir(), config.bot().selfNumber(), config.headless());
+                config.browser(), config.sessionDir(), watched, config.headless());
         whatsapp.enableDomDump(config.debugDom());
 
         CommandRegistry commands = new CommandRegistry();
@@ -71,22 +80,75 @@ public final class App {
         config.bot().allowedNumbers().forEach(n -> allowed.addAll(PhoneNumbers.withNinthDigitVariants(n)));
         allowed.addAll(PhoneNumbers.withNinthDigitVariants(config.bot().selfNumber()));
 
+        TelegramClient telegram = config.telegram().enabled()
+                ? new TelegramClient(config.telegram().token(), null, whatsapp)
+                : null;
+        CompanyBridge bridge = config.telegram().bridgeEnabled()
+                ? new CompanyBridge("Equatorial", config.telegram().equatorialWhatsapp(), whatsapp, telegram,
+                        config.sessionDir().resolve("conversa-equatorial.txt"))
+                : null;
+
         SpeechToText speechToText = buildSpeechToText(config.transcription(), whatsapp);
-        List<MessageHandler> handlers = List.of(
-                new CommandHandler(commands, config.bot().commandPrefix()),
-                new ConversationHandler(buildAssistant(config.ai()), speechToText,
-                        config.bot().commandPrefix(), config.bot().replyPrefix()));
+        List<MessageHandler> handlers = new ArrayList<>();
+        if (bridge != null) {
+            handlers.add(new CompanyBridgeHandler(bridge, config.bot().commandPrefix()));
+        }
+        handlers.add(new CommandHandler(commands, config.bot().commandPrefix()));
+        handlers.add(new ConversationHandler(buildAssistant(config.ai()), speechToText,
+                config.bot().commandPrefix(), config.bot().replyPrefix()));
 
         TextToSpeech voice = buildTextToSpeech(config.voice(), config.sessionDir());
         prepareFixedAudios(voice, whatsapp);
+        if (telegram != null) {
+            runOnTelegram(config, whatsapp, telegram, bridge, handlers, voice);
+            return;
+        }
+
         Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot(), voice);
+        announceWaits(bot, config);
+
+        // Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado
+        whatsapp.run(bot);
+    }
+
+    /**
+     * Clientes no Telegram, WhatsApp em segundo plano.
+     *
+     * O WhatsApp Web continua aberto, sem responder clientes: ele converte os áudios
+     * (OGG/Opus) e, com a ponte ligada, conversa com a Equatorial. O Telegram só começa quando
+     * o WhatsApp está pronto, para a primeira conversão não falhar.
+     */
+    private static void runOnTelegram(AppConfig config, SeleniumWhatsAppClient whatsapp, TelegramClient telegram,
+                                      CompanyBridge bridge, List<MessageHandler> handlers, TextToSpeech voice) {
+        Bot bot = new Bot(telegram, handlers, new AllowedChatsPolicy(config.telegram().allowedChats()),
+                config.bot(), voice);
+        announceWaits(bot, config);
+        if (config.telegram().allowedChats().isEmpty()) {
+            log.warn("telegram.allowed-chats vazio: qualquer pessoa que achar o bot pode usá-lo.");
+        }
+
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
+        whatsapp.whenReady(ready::countDown);
+        MessageListener companyListener = bridge != null ? bridge : message -> { };
+        Thread background = new Thread(() -> whatsapp.run(companyListener), "whatsapp");
+        background.start();
+        log.info(bridge != null
+                ? "Abrindo o WhatsApp Web na conversa com a Equatorial (ponte: /equatorial no Telegram)..."
+                : "Abrindo o WhatsApp Web (ele converte os áudios)...");
+        try {
+            ready.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        telegram.run(bot);
+    }
+
+    private static void announceWaits(Bot bot, AppConfig config) {
         if (config.bot().waitNotice()) {
             PhraseBook waits = new PhraseBook();
             bot.announceWaitWith(() -> waits.say(Moment.RECEIVED, java.util.Map.of()));
         }
-
-        // Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado
-        whatsapp.run(bot);
     }
 
     /**

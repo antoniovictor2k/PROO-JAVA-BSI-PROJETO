@@ -26,10 +26,28 @@ import java.util.stream.Collectors;
  * @param transcription chaves e opções dos provedores de transcrição (NVIDIA e Vosk)
  * @param voice         resposta falada
  * @param ai            IA que entende o que o cliente quis dizer
+ * @param telegram      canal do Telegram com os clientes
  */
 public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                         boolean headless, boolean debugDom, TranscriptionSettings transcription,
-                        VoiceSettings voice, AiSettings ai) {
+                        VoiceSettings voice, AiSettings ai, TelegramSettings telegram) {
+
+    /**
+     * Canal do Telegram.
+     *
+     * @param enabled      true quando os clientes falam com o bot pelo Telegram (bot.channel=telegram)
+     * @param token        token do bot, dado pelo @BotFather
+     * @param allowedChats conversas autorizadas (chat id); vazio libera todo mundo
+     * @param equatorialWhatsapp WhatsApp da Equatorial para a ponte; vazio desliga a ponte
+     */
+    public record TelegramSettings(boolean enabled, String token, Set<String> allowedChats,
+                                   String equatorialWhatsapp) {
+
+        /** true quando há ponte com a Equatorial pelo WhatsApp. */
+        public boolean bridgeEnabled() {
+            return enabled && equatorialWhatsapp != null && !equatorialWhatsapp.isBlank();
+        }
+    }
 
     /**
      * IA que interpreta as mensagens do cliente.
@@ -181,7 +199,21 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                 Duration.ofSeconds(parseLong(props.getProperty("ai.timeout-seconds",
                         String.valueOf(NvidiaIntentRecognizer.DEFAULT_TIMEOUT.toSeconds())))));
 
-        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription, voice, ai);
+        String channel = props.getProperty("bot.channel", "whatsapp").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!channel.equals("whatsapp") && !channel.equals("telegram")) {
+            throw new ConfigException("bot.channel deve ser whatsapp ou telegram, não \"" + channel + "\"");
+        }
+        TelegramSettings telegram = new TelegramSettings(
+                channel.equals("telegram"),
+                props.getProperty("telegram.bot-token", "").trim(),
+                Arrays.stream(props.getProperty("telegram.allowed-chats", "").split(","))
+                        .map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet()),
+                PhoneNumbers.digitsOnly(props.getProperty("equatorial.whatsapp", "")));
+        if (telegram.enabled() && telegram.token().isEmpty()) {
+            throw new ConfigException("bot.channel=telegram precisa do telegram.bot-token (crie o bot no @BotFather)");
+        }
+
+        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription, voice, ai, telegram);
     }
 
     private static String required(Properties props, String key) {

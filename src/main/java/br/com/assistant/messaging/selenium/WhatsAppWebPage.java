@@ -110,7 +110,9 @@ class WhatsAppWebPage {
      * o áudio: o balão só demora enquanto o upload termina, e esperar por ele travaria a
      * leitura das mensagens. Passado esse tempo, quem chamou cuida de reconhecer o balão.
      */
-    private static final Duration SENT_BUBBLE_TIMEOUT = Duration.ofSeconds(4);
+    private static final Duration QUICK_POLL = Duration.ofMillis(100);
+
+    private static final Duration SENT_BUBBLE_TIMEOUT = Duration.ofSeconds(1);
 
     /**
      * Gancho que impede a janela "Abrir arquivo" de abrir e guarda o campo que pediu por ela.
@@ -589,7 +591,7 @@ class WhatsAppWebPage {
               }
               setTimeout(tick, 150);
             };
-            setTimeout(tick, 500);
+            setTimeout(tick, 200);
             """;
 
     /**
@@ -970,7 +972,7 @@ class WhatsAppWebPage {
     private void clickMenuItem(List<String> labels) {
         Object[] found = new Object[1];
         try {
-            new WebDriverWait(driver, MENU_TIMEOUT).until(d -> {
+            quickWait(MENU_TIMEOUT).until(d -> {
                 found[0] = ((JavascriptExecutor) d).executeScript(FIND_MENU_ITEM_SCRIPT, labels);
                 return found[0] instanceof WebElement;
             });
@@ -985,7 +987,7 @@ class WhatsAppWebPage {
 
     private WebElement waitForCapturedInput() {
         try {
-            return new WebDriverWait(driver, MENU_TIMEOUT)
+            return quickWait(MENU_TIMEOUT)
                     .until(d -> d.findElements(CAPTURED_FILE_INPUT).stream().findFirst().orElse(null));
         } catch (TimeoutException e) {
             throw new TimeoutException("Cliquei no item do menu, mas o WhatsApp Web não pediu o"
@@ -1005,7 +1007,7 @@ class WhatsAppWebPage {
     private Set<String> confirmAndWait(Set<String> before) {
         Object outcome;
         try {
-            outcome = new WebDriverWait(driver, PREVIEW_TIMEOUT).until(d -> {
+            outcome = quickWait(PREVIEW_TIMEOUT).until(d -> {
                 Optional<WebElement> send = firstDisplayed(SEND_FILE_SELECTORS);
                 if (send.isPresent()) {
                     return send.get();
@@ -1036,7 +1038,7 @@ class WhatsAppWebPage {
     /** Espera aparecer na conversa um balão enviado que não existia antes do envio. */
     private Set<String> waitForNewOutgoing(Set<String> before) {
         try {
-            return new WebDriverWait(driver, SENT_BUBBLE_TIMEOUT).until(d -> {
+            return quickWait(SENT_BUBBLE_TIMEOUT).until(d -> {
                 Set<String> created = createdSince(before);
                 return created.isEmpty() ? null : created;
             });
@@ -1060,6 +1062,14 @@ class WhatsAppWebPage {
             ids.add(message.dataId());
         }
         return ids;
+    }
+
+    /**
+     * Espera que confere a página a cada 100 ms. A espera padrão do Selenium confere a cada
+     * meio segundo, e no envio do áudio são várias esperas seguidas: menu, item, pré-visualização.
+     */
+    private WebDriverWait quickWait(Duration timeout) {
+        return new WebDriverWait(driver, timeout, QUICK_POLL);
     }
 
     /** Fecha menu ou pré-visualização que tenham ficado abertos depois de uma falha. */

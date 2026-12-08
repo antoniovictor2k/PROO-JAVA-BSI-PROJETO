@@ -30,6 +30,41 @@ class AppConfigTest {
     }
 
     @Test
+    void talksToClientsOnWhatsAppByDefault() {
+        assertTrue(!AppConfig.fromProperties(baseProperties()).telegram().enabled());
+    }
+
+    @Test
+    void readsTheTelegramChannel() {
+        Properties props = baseProperties();
+        props.setProperty("bot.channel", "Telegram");
+        props.setProperty("telegram.bot-token", " 123:abc ");
+        props.setProperty("telegram.allowed-chats", "42, ,  -100");
+
+        AppConfig.TelegramSettings telegram = AppConfig.fromProperties(props).telegram();
+
+        assertTrue(telegram.enabled());
+        assertEquals("123:abc", telegram.token());
+        assertEquals(Set.of("42", "-100"), telegram.allowedChats());
+    }
+
+    @Test
+    void telegramNeedsAToken() {
+        Properties props = baseProperties();
+        props.setProperty("bot.channel", "telegram");
+
+        assertThrows(ConfigException.class, () -> AppConfig.fromProperties(props));
+    }
+
+    @Test
+    void rejectsAnUnknownChannel() {
+        Properties props = baseProperties();
+        props.setProperty("bot.channel", "sms");
+
+        assertThrows(ConfigException.class, () -> AppConfig.fromProperties(props));
+    }
+
+    @Test
     void normalizesAllowedNumbers() {
         Properties props = baseProperties();
         props.setProperty("bot.allowed-numbers", "+55 98 91111-2222, , 5511933334444");

@@ -42,7 +42,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
 
     private static final Logger log = LoggerFactory.getLogger(SeleniumWhatsAppClient.class);
 
-    private static final Duration POLL_INTERVAL = Duration.ofSeconds(1);
+    private static final Duration POLL_INTERVAL = Duration.ofMillis(500);
     private static final Duration LOGIN_TIMEOUT = Duration.ofMinutes(5);
     private static final int MESSAGES_PER_READ = 30;
     private static final int MAX_SEEN_IDS = 1_000;
@@ -229,23 +229,35 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         }
     }
 
-    /** Tarefa que roda uma vez, quando o WhatsApp Web está aberto e antes de ler mensagens. */
-    private Runnable readyTask;
+    /** Tarefas que rodam uma vez, quando o WhatsApp Web está aberto e antes de ler mensagens. */
+    private final List<Runnable> readyTasks = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** Agenda uma tarefa para quando a página estiver pronta (ex.: preparar os áudios fixos). */
     public void whenReady(Runnable task) {
-        this.readyTask = task;
+        readyTasks.add(task);
     }
 
     private void runReadyTask() {
-        if (readyTask == null) {
-            return;
+        for (Runnable task : readyTasks) {
+            try {
+                task.run();
+            } catch (RuntimeException e) {
+                log.warn("Falha na preparação inicial: {}", e.getMessage());
+            }
         }
-        try {
-            readyTask.run();
-        } catch (RuntimeException e) {
-            log.warn("Falha na preparação inicial: {}", e.getMessage());
+    }
+
+    /** Converte para OGG/Opus pelo navegador (usado pelo canal do Telegram). */
+    @Override
+    public synchronized AudioAttachment toOggOpus(AudioAttachment source) {
+        if (page == null) {
+            throw new AudioConversionException("WhatsApp Web ainda não foi aberto");
         }
+        AudioAttachment ogg = playable(source);
+        if (!"audio/ogg".equals(ogg.baseMimeType())) {
+            throw new AudioConversionException("o navegador não converteu o áudio para OGG/Opus");
+        }
+        return ogg;
     }
 
     /**
@@ -254,7 +266,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
      *
      * @return quantos ficaram prontos
      */
-    public int prepareAudios(java.util.Collection<AudioAttachment> audios) {
+    public synchronized int prepareAudios(java.util.Collection<AudioAttachment> audios) {
         int ready = 0;
         for (AudioAttachment audio : audios) {
             if ("audio/ogg".equals(playable(audio).baseMimeType())) {
@@ -405,32 +417,40 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         }
     }
 
+    /**
+     * Uma leitura da conversa aberta. Fica travada com os envios: o navegador atende um
+     * comando por vez, e o canal do Telegram envia pelo WhatsApp em outra thread.
+     */
+    private synchronized void readOnce(MessageListener listener) {
+        boolean hasNew = false;
+        List<WebMessage> messages = page.readLastMessages(MESSAGES_PER_READ);
+        Set<String> currentIds = new HashSet<>();
+        messages.forEach(m -> currentIds.add(m.dataId()));
+        for (WebMessage message : messages) {
+            if (seenIds.add(message.dataId())) {
+                hasNew = true;
+                if (message.voice() && isOwnAudioEcho(currentIds)) {
+                    log.info("Ignorando o próprio áudio do bot: data-id={}", message.dataId());
+                    continue;
+                }
+                log.info("Mensagem nova: data-id={} fromMe={} voz={} texto=\"{}\"",
+                        message.dataId(), message.fromMe(), message.voice(), message.text());
+                WebMessage toDeliver = message.voice()
+                        ? attachAudio(message)
+                        : message;
+                deliver(toDeliver, openChatNumber, listener);
+            }
+        }
+        if (hasNew) {
+            saveSeenIds();
+            dumpDomIfEnabled();
+        }
+    }
+
     private void pollMessages(MessageListener listener) {
         while (!Thread.currentThread().isInterrupted()) {
             try {
-                boolean hasNew = false;
-                List<WebMessage> messages = page.readLastMessages(MESSAGES_PER_READ);
-                Set<String> currentIds = new HashSet<>();
-                messages.forEach(m -> currentIds.add(m.dataId()));
-                for (WebMessage message : messages) {
-                    if (seenIds.add(message.dataId())) {
-                        hasNew = true;
-                        if (message.voice() && isOwnAudioEcho(currentIds)) {
-                            log.info("Ignorando o próprio áudio do bot: data-id={}", message.dataId());
-                            continue;
-                        }
-                        log.info("Mensagem nova: data-id={} fromMe={} voz={} texto=\"{}\"",
-                                message.dataId(), message.fromMe(), message.voice(), message.text());
-                        WebMessage toDeliver = message.voice()
-                                ? attachAudio(message)
-                                : message;
-                        deliver(toDeliver, openChatNumber, listener);
-                    }
-                }
-                if (hasNew) {
-                    saveSeenIds();
-                    dumpDomIfEnabled();
-                }
+                readOnce(listener);
                 lastReadError = null;
             } catch (NoSuchSessionException e) {
                 log.error("O navegador foi fechado. Encerrando o bot.");
