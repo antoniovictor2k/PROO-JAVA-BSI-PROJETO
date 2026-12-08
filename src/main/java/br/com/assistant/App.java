@@ -97,15 +97,26 @@ public final class App {
             handlers.add(new CompanyBridgeHandler(bridge, config.bot().commandPrefix()));
         }
         handlers.add(new CommandHandler(commands, config.bot().commandPrefix()));
-        Assistant assistant = buildAssistant(config.ai(), bridge);
+        Assistant assistant = buildAssistant(config.ai(), bridge, config.sessionDir());
+        TextToSpeech voice = buildTextToSpeech(config.voice(), config.sessionDir());
         if (telegram != null) {
-            // Avisos de andamento ("tô falando com a Equatorial") saem na hora, só por escrito.
-            assistant.onProgress((chat, text) -> telegram.sendText(chat, "⏳ _" + text + "_"));
+            // Avisos de andamento ("tô falando com a Equatorial"): o texto sai na hora e o áudio logo depois.
+            assistant.onProgress((chat, text) -> {
+                telegram.sendText(chat, "⏳ _" + text + "_");
+                if (voice != null) {
+                    Thread.startVirtualThread(() -> {
+                        try {
+                            telegram.sendAudio(chat, voice.synthesize(br.com.assistant.bot.Bot.spoken(text)));
+                        } catch (RuntimeException e) {
+                            log.warn("Não consegui mandar o áudio do aviso: {}", e.getMessage());
+                        }
+                    });
+                }
+            });
         }
         handlers.add(new ConversationHandler(assistant, speechToText,
                 config.bot().commandPrefix(), config.bot().replyPrefix()));
 
-        TextToSpeech voice = buildTextToSpeech(config.voice(), config.sessionDir());
         prepareFixedAudios(voice, whatsapp);
         if (telegram != null) {
             runOnTelegram(config, whatsapp, telegram, bridge, handlers, voice);
@@ -181,21 +192,26 @@ public final class App {
      * reserva; as empresas, por enquanto, são simuladas.
      */
     static Assistant buildAssistant(AiSettings ai, CompanyBridge bridge) {
-        return new Assistant(buildIntentRecognizer(ai), buildCompanies(ai, bridge), new PhraseBook());
+        return buildAssistant(ai, bridge, java.nio.file.Path.of("session"));
+    }
+
+    static Assistant buildAssistant(AiSettings ai, CompanyBridge bridge, java.nio.file.Path sessionDir) {
+        return new Assistant(buildIntentRecognizer(ai), buildCompanies(ai, bridge, sessionDir), new PhraseBook());
     }
 
     /**
      * A Equatorial de verdade, quando há ponte com ela no WhatsApp e IA para conduzir a
      * conversa; as outras empresas (e a Equatorial, sem isso) continuam simuladas.
      */
-    private static CompanyService buildCompanies(AiSettings ai, CompanyBridge bridge) {
+    private static CompanyService buildCompanies(AiSettings ai, CompanyBridge bridge, java.nio.file.Path sessionDir) {
         CompanyService simulated = new SimulatedCompanyService();
         if (bridge == null || !ai.active()) {
             log.info("Empresas: simuladas (dados fictícios).");
             return simulated;
         }
         CompanyAgent equatorial = new CompanyAgent(bridge.company(), bridge,
-                new NvidiaAgentBrain(ai.apiKey(), ai.endpoint(), ai.model(), ai.timeout()));
+                new NvidiaAgentBrain(ai.apiKey(), ai.endpoint(), ai.model(), ai.timeout()),
+                sessionDir.resolve("aprendizado-" + bridge.company().toLowerCase() + ".txt"));
         log.info("Empresas: {} de verdade pelo WhatsApp; as outras simuladas.", bridge.company());
         return (company, service, data) -> bridge.company().equalsIgnoreCase(company)
                 ? equatorial.fetch(company, service, data)

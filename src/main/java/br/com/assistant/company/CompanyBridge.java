@@ -38,6 +38,9 @@ public class CompanyBridge implements MessageListener {
     private final Path transcript;
     private final Deque<String> recentSends = new ArrayDeque<>();
     private volatile String requester;
+    /** O que a empresa mandou desde a nossa última mensagem (para continuar uma conversa aberta). */
+    private final java.util.List<String> sinceLastSend = new java.util.ArrayList<>();
+    private volatile java.time.Instant lastFromCompany = java.time.Instant.EPOCH;
     /** Caixa de entrada do agente; enquanto houver uma, as respostas da empresa vão para ele. */
     private volatile java.util.concurrent.BlockingQueue<String> agentInbox;
 
@@ -65,6 +68,7 @@ public class CompanyBridge implements MessageListener {
     public void send(String requesterChat, String text) {
         requester = requesterChat;
         remember(text);
+        forgetPending();
         record("Cliente -> " + company, text);
         whatsapp.sendText(companyNumber, text);
     }
@@ -78,9 +82,41 @@ public class CompanyBridge implements MessageListener {
         this.agentInbox = null;
     }
 
+    /**
+     * O que a empresa mandou e ainda não respondemos, se for recente: o agente continua dali
+     * em vez de começar com outro "Olá". Depois de reiniciar o bot, lê da tela do WhatsApp.
+     */
+    public java.util.List<String> pendingFromCompany(java.time.Duration within) {
+        synchronized (sinceLastSend) {
+            if (!sinceLastSend.isEmpty()) {
+                boolean fresh = java.time.Duration.between(lastFromCompany, java.time.Instant.now())
+                        .compareTo(within) < 0;
+                return fresh ? java.util.List.copyOf(sinceLastSend) : java.util.List.of();
+            }
+        }
+        return whatsapp.recentIncoming(companyNumber, 15);
+    }
+
+    /** Toca no botão da empresa; se não der, escreve o texto completo do botão. */
+    public void chooseOption(String label) {
+        remember(label);
+        forgetPending();
+        record("Tonhão -> " + company, "[botão] " + label);
+        if (!whatsapp.clickOption(companyNumber, label)) {
+            whatsapp.sendText(companyNumber, label);
+        }
+    }
+
+    private void forgetPending() {
+        synchronized (sinceLastSend) {
+            sinceLastSend.clear();
+        }
+    }
+
     /** Mensagem do agente para a empresa. */
     public void sendAsAgent(String text) {
         remember(text);
+        forgetPending();
         record("Tonhão -> " + company, text);
         whatsapp.sendText(companyNumber, text);
     }
@@ -102,6 +138,10 @@ public class CompanyBridge implements MessageListener {
                 : "[a empresa mandou algo sem texto: botão, imagem ou arquivo]";
         if (message.fromMe() || isOurOwn(text)) {
             return; // o que nós mesmos mandamos, lido de volta
+        }
+        synchronized (sinceLastSend) {
+            sinceLastSend.add(text);
+            lastFromCompany = java.time.Instant.now();
         }
         java.util.concurrent.BlockingQueue<String> inbox = agentInbox;
         if (inbox != null) {

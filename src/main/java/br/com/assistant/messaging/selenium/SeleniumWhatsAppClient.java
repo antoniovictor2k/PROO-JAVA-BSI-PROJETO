@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
@@ -153,6 +154,41 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             if (!selfNumber.equals(openChatNumber)) {
                 openSelfChat(); // volta a observar a conversa com você mesmo
             }
+        }
+    }
+
+    @Override
+    public synchronized boolean clickOption(String toNumber, String label) {
+        if (page == null || !toNumber.equals(openChatNumber)) {
+            return false;
+        }
+        try {
+            boolean clicked = page.clickOption(label);
+            log.info("Botão \"{}\" {}", label, clicked ? "tocado" : "não encontrado");
+            return clicked;
+        } catch (WebDriverException e) {
+            log.warn("Falha ao tocar no botão \"{}\": {}", label, firstLine(e.getMessage()));
+            return false;
+        }
+    }
+
+    @Override
+    public synchronized List<String> recentIncoming(String number, int count) {
+        if (page == null || !number.equals(openChatNumber)) {
+            return List.of();
+        }
+        try {
+            List<String> since = new ArrayList<>();
+            for (WebMessage m : page.readLastMessages(count)) {
+                if (m.outgoing()) {
+                    since.clear(); // só o que veio depois da nossa última mensagem
+                } else if (m.text() != null && !m.text().isBlank()) {
+                    since.add(m.text());
+                }
+            }
+            return since;
+        } catch (WebDriverException e) {
+            return List.of();
         }
     }
 

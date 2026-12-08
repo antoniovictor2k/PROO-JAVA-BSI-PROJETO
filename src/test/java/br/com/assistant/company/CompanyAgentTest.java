@@ -159,6 +159,83 @@ class CompanyAgentTest {
     }
 
     @Test
+    void answersWithKnownDataInsteadOfAskingAgain() {
+        assertEquals("CPF", CompanyAgent.knownKey("CPF do titular", Map.of("CPF", CPF)));
+        assertNull(CompanyAgent.knownKey("número da instalação", Map.of("CPF", CPF)));
+    }
+
+    @Test
+    void picksTheMenuNumberOfTheService() {
+        String menu = "Selecione:\n1. Falta de Energia,\n*5.* Segunda via de Fatura,\n6. Alterar Data";
+        assertEquals("5", CompanyAgent.menuChoice(menu, Service.SECOND_COPY));
+        assertNull(CompanyAgent.menuChoice("Olá! Eu sou a Clara.", Service.SECOND_COPY));
+    }
+
+    @Test
+    void waitsForTheMenuAfterAGreeting() {
+        setUp(text -> switch (text) {
+            case "Olá" -> List.of("Olá! Eu sou a Clara.");
+            case "5" -> List.of("Seu valor é R$ 20,00, vencimento 05/01/2027");
+            default -> List.of();
+        });
+        // A empresa manda o menu um tempo depois da saudação.
+        company.script = text -> {
+            if (text.equals("Olá")) {
+                new Thread(() -> {
+                    company.bridge.onMessage(new IncomingMessage("g", "x", "x", "", "Olá! Eu sou a Clara.", false, Instant.now()));
+                    try { Thread.sleep(200); } catch (InterruptedException ignored) { }
+                    company.bridge.onMessage(new IncomingMessage("m", "x", "x", "", "Escolha:\n1. Falta de Energia\n5. Segunda via de Fatura", false, Instant.now()));
+                }).start();
+                return List.of();
+            }
+            return text.equals("5") ? List.of("Seu valor é R$ 20,00, vencimento 05/01/2027") : List.of();
+        };
+
+        Bill bill = agent.fetch("Equatorial", Service.SECOND_COPY, Map.of("CPF", CPF));
+
+        assertEquals(List.of("Olá", "5"), company.received, "não responde a saudação com frase");
+        assertEquals(new BigDecimal("20.00"), bill.amount());
+    }
+
+    @Test
+    void usesTheWholeButtonLabel() {
+        String heard = "Selecione uma das opções abaixo:\nOpções: [CPF ou CNPJ] [Unidade Consumidora]";
+        assertEquals("CPF ou CNPJ", CompanyAgent.optionFor("CPF", heard));
+        assertEquals("Unidade Consumidora", CompanyAgent.optionFor("unidade consumidora", heard));
+        assertEquals("CPF ou CNPJ", CompanyAgent.optionFor("{CPF}", heard));
+        assertNull(CompanyAgent.optionFor("CPF", "Informe seu CPF"));
+    }
+
+    @Test
+    void continuesAnOpenChatWithoutSayingHelloAgain() {
+        setUp(text -> text.equals("5") ? List.of("Seu valor é R$ 30,00, vencimento 05/01/2027") : List.of());
+        // A empresa já tinha mandado o menu antes do pedido.
+        company.bridge.onMessage(new IncomingMessage("m0", "x", "x", "",
+                "Sobre o que você quer falar? Selecione uma opção:\n5. Segunda via de Fatura", false, Instant.now()));
+
+        Bill bill = agent.fetch("Equatorial", Service.SECOND_COPY, Map.of("CPF", CPF));
+
+        assertEquals(List.of("5"), company.received);
+        assertEquals(new BigDecimal("30.00"), bill.amount());
+    }
+
+    @Test
+    void startsAgainWhenTheCompanyEndsTheChat() {
+        setUp(text -> switch (text) {
+            case "Olá" -> company.received.size() == 1
+                    ? List.of("Poxa, eu ainda não consigo te ajudar com esse assunto por aqui.")
+                    : List.of("Escolha:\n5. Segunda via de Fatura");
+            case "5" -> List.of("Seu valor é R$ 40,00, vencimento 05/01/2027");
+            default -> List.of();
+        });
+
+        Bill bill = agent.fetch("Equatorial", Service.SECOND_COPY, Map.of("CPF", CPF));
+
+        assertEquals(List.of("Olá", "Olá", "5"), company.received);
+        assertEquals(new BigDecimal("40.00"), bill.amount());
+    }
+
+    @Test
     void readsBrazilianAmounts() {
         assertEquals(new BigDecimal("1234.56"), CompanyAgent.parseAmount("R$ 1.234,56"));
         assertEquals(new BigDecimal("87.90"), CompanyAgent.parseAmount("87,90"));

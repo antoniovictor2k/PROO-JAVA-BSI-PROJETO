@@ -339,6 +339,16 @@ class WhatsAppWebPage {
               // Em balões de voz, o "texto" costuma ser o horário ou a duração (ex.: "0:04").
               // Descarta esse ruído para não confundir o bot.
               if (voiceProbe) text = '';
+              // Botões e listas de opções que robôs de atendimento mandam junto com o texto.
+              if (!voiceProbe) {
+                const options = [];
+                bubble.querySelectorAll('[role="button"], button').forEach((el) => {
+                  const label = (el.innerText || '').trim();
+                  if (label && label.length <= 60 && !/^\\d{1,2}:\\d{2}$/.test(label)
+                      && !(span && span.contains(el)) && !options.includes(label)) options.push(label);
+                });
+                if (options.length) text = (text ? text + '\\n' : '') + 'Opções: ' + options.map(o => '[' + o + ']').join(' ');
+              }
               const out = id.startsWith('true_')
                 || !!bubble.closest('.message-out')
                 || !!bubble.querySelector('.message-out')
@@ -761,6 +771,32 @@ class WhatsAppWebPage {
         Object html = ((JavascriptExecutor) driver).executeScript(DOM_DUMP_SCRIPT, count, BUBBLE_SELECTORS);
         return html == null ? "" : html.toString();
     }
+
+    /** Toca no botão com esse texto, procurando das últimas mensagens para trás. */
+    boolean clickOption(String label) {
+        Object clicked = ((JavascriptExecutor) driver).executeScript(CLICK_OPTION_SCRIPT, label, BUBBLE_SELECTORS);
+        return Boolean.TRUE.equals(clicked);
+    }
+
+    private static final String CLICK_OPTION_SCRIPT = """
+            const wanted = arguments[0].trim().toLowerCase();
+            let bubbles = [];
+            for (const selector of arguments[1]) {
+              bubbles = [...document.querySelectorAll(selector)];
+              if (bubbles.length) break;
+            }
+            for (const bubble of bubbles.slice(-6).reverse()) {
+              for (const el of bubble.querySelectorAll('[role="button"], button')) {
+                if ((el.innerText || '').trim().toLowerCase() === wanted) { el.click(); return true; }
+              }
+            }
+            // Alguns botões ficam logo abaixo do balão, fora dele: procura no fim da conversa.
+            const all = [...document.querySelectorAll('#main [role="button"], #main button')].reverse();
+            for (const el of all.slice(0, 40)) {
+              if ((el.innerText || '').trim().toLowerCase() === wanted) { el.click(); return true; }
+            }
+            return false;
+            """;
 
     /** Últimas mensagens da conversa aberta, da mais antiga para a mais nova. */
     List<WebMessage> readLastMessages(int limit) {

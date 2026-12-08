@@ -130,7 +130,7 @@ public class Bot implements MessageListener {
     }
 
     /** Texto como deve ser falado: sem as marcas de negrito e itálico do WhatsApp. */
-    static String spoken(String reply) {
+    public static String spoken(String reply) {
         return reply.replaceAll("[*_~]", "").replaceAll("[ \\t]+", " ").strip();
     }
 

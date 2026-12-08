@@ -40,6 +40,9 @@ public class NvidiaAgentBrain implements AgentBrain {
             5. Se não der para conseguir (erro, sistema fora do ar, só atendimento humano), use \
             fail com o motivo em text.
             6. Se a última mensagem da empresa não pede nada (ex.: só "aguarde"), use wait.
+            7. Em menus numerados, responda SÓ com o número da opção (ex.: 5), nunca com uma frase.
+            9. Se a mensagem da empresa tem uma linha "Opções: [A] [B]", são botões: responda com o texto EXATO de um botão (ex.: "CPF ou CNPJ"), nunca com o dado em si. O dado vai depois, quando a empresa pedir.
+            8. Linhas que começam com "Aprendizado:" são lições de conversas anteriores com esta empresa: siga-as.
             Responda SÓ com JSON:
             {"action":"reply|need_data|done|fail|wait","text":"","field":"","amount":"","due_date":"","note":""}
             """;

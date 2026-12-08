@@ -86,7 +86,9 @@ public class Conversation {
     }
 
     void answer(String value) {
-        if (pendingField != null) {
+        if (pendingField != null && pendingField.toLowerCase().contains("cpf")) {
+            cpf = value.replaceAll("\\D", ""); // fica guardado para o resto da conversa
+        } else if (pendingField != null) {
             extraData.put(pendingField, value);
         }
         pendingField = null;
