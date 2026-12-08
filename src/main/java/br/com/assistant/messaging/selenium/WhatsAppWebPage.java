@@ -344,7 +344,10 @@ class WhatsAppWebPage {
                 const options = [];
                 bubble.querySelectorAll('[role="button"], button').forEach((el) => {
                   const label = (el.innerText || '').trim();
-                  if (label && label.length <= 60 && !/^\\d{1,2}:\\d{2}$/.test(label)
+                  // Botões que abrem link externo ("Saiba mais") não são opções de resposta.
+                  const link = el.closest('a') || el.querySelector('a, [data-icon*="external" i], [data-icon*="link" i]')
+                      || /saiba mais|acesse|abrir|ver site|link/i.test(label);
+                  if (label && !link && label.length <= 60 && !/^\\d{1,2}:\\d{2}$/.test(label)
                       && !(span && span.contains(el)) && !options.includes(label)) options.push(label);
                 });
                 if (options.length) text = (text ? text + '\\n' : '') + 'Opções: ' + options.map(o => '[' + o + ']').join(' ');
@@ -780,6 +783,11 @@ class WhatsAppWebPage {
 
     private static final String CLICK_OPTION_SCRIPT = """
             const wanted = arguments[0].trim().toLowerCase();
+            // Nunca toca em botão que abre link externo.
+            const isLink = (el) => !!(el.closest('a')
+                || el.querySelector('a, [data-icon*="external" i], [data-icon*="link" i]')
+                || /saiba mais|acesse|abrir|ver site|link/i.test(el.innerText || ''));
+            if (/saiba mais|acesse|abrir|ver site|link/i.test(wanted)) return false;
             let bubbles = [];
             for (const selector of arguments[1]) {
               bubbles = [...document.querySelectorAll(selector)];
@@ -787,13 +795,13 @@ class WhatsAppWebPage {
             }
             for (const bubble of bubbles.slice(-6).reverse()) {
               for (const el of bubble.querySelectorAll('[role="button"], button')) {
-                if ((el.innerText || '').trim().toLowerCase() === wanted) { el.click(); return true; }
+                if (!isLink(el) && (el.innerText || '').trim().toLowerCase() === wanted) { el.click(); return true; }
               }
             }
             // Alguns botões ficam logo abaixo do balão, fora dele: procura no fim da conversa.
             const all = [...document.querySelectorAll('#main [role="button"], #main button')].reverse();
             for (const el of all.slice(0, 40)) {
-              if ((el.innerText || '').trim().toLowerCase() === wanted) { el.click(); return true; }
+              if (!isLink(el) && (el.innerText || '').trim().toLowerCase() === wanted) { el.click(); return true; }
             }
             return false;
             """;

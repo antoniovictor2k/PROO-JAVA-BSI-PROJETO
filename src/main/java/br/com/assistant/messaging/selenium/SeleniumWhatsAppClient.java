@@ -162,6 +162,11 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         if (page == null || !toNumber.equals(openChatNumber)) {
             return false;
         }
+        if (LINK_LABEL.matcher(label).find()) {
+            log.warn("Ignorando o botão \"{}\": ele abre um link externo", label);
+            return false;
+        }
+        String whatsappTab = driver.getWindowHandle();
         try {
             boolean clicked = page.clickOption(label);
             log.info("Botão \"{}\" {}", label, clicked ? "tocado" : "não encontrado");
@@ -169,6 +174,32 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         } catch (WebDriverException e) {
             log.warn("Falha ao tocar no botão \"{}\": {}", label, firstLine(e.getMessage()));
             return false;
+        } finally {
+            backToWhatsApp(whatsappTab);
+        }
+    }
+
+    /** Botões que levam para fora do WhatsApp; o bot nunca toca neles. */
+    private static final java.util.regex.Pattern LINK_LABEL = java.util.regex.Pattern.compile(
+            "saiba mais|acesse|abrir|ver site|link", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Se um clique abriu outra aba ou saiu do WhatsApp, fecha e volta para a conversa. */
+    private void backToWhatsApp(String whatsappTab) {
+        try {
+            for (String handle : driver.getWindowHandles()) {
+                if (!handle.equals(whatsappTab)) {
+                    driver.switchTo().window(handle).close();
+                    log.warn("Fechei uma aba aberta por engano");
+                }
+            }
+            driver.switchTo().window(whatsappTab);
+            String url = driver.getCurrentUrl();
+            if (url == null || !url.contains("web.whatsapp.com")) {
+                log.warn("O WhatsApp saiu da página ({}); voltando para a conversa", url);
+                openChat(openChatNumber);
+            }
+        } catch (WebDriverException e) {
+            log.warn("Não consegui voltar para a aba do WhatsApp: {}", firstLine(e.getMessage()));
         }
     }
 

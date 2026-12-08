@@ -65,6 +65,9 @@ public class CompanyAgent implements CompanyService {
     /** A empresa pergunta se quer continuar no mesmo atendimento. */
     private static final Pattern ANYTHING_ELSE = Pattern.compile(
             "mais alguma coisa|algo mais|em que mais|outra d[úu]vida", Pattern.CASE_INSENSITIVE);
+    /** Botões que abrem link externo; nunca são escolhidos. */
+    private static final Pattern LINK_LABEL = Pattern.compile(
+            "saiba mais|acesse|abrir|ver site|link", Pattern.CASE_INSENSITIVE);
     /** Pesquisa de satisfação do fim do atendimento. */
     private static final Pattern SURVEY = Pattern.compile(
             "o que achou|satisfeit|avali|d[êe] uma nota|como foi o atendimento", Pattern.CASE_INSENSITIVE);
@@ -412,7 +415,10 @@ public class CompanyAgent implements CompanyService {
         if (last != null) {
             Matcher m = OPTION.matcher(last);
             while (m.find()) {
-                labels.add(m.group(1).strip());
+                String label = m.group(1).strip();
+                if (!LINK_LABEL.matcher(label).find()) { // "Saiba mais" abre site: não é resposta
+                    labels.add(label);
+                }
             }
         }
         return labels;

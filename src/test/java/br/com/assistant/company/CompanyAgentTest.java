@@ -274,6 +274,7 @@ class CompanyAgentTest {
         assertEquals(Map.of("1", "Falta de Energia", "5", "Segunda via de Fatura"),
                 CompanyAgent.menu("1. Falta de Energia,\n5. Segunda via de Fatura,"));
         assertEquals(List.of("Sim", "Não"), CompanyAgent.buttons("É para esse imóvel?\nOpções: [Sim] [Não]"));
+        assertEquals(List.of(), CompanyAgent.buttons("Concorra a prêmios!\nOpções: [👉🏼 Saiba mais]"));
     }
 
     @Test
