@@ -219,7 +219,7 @@ public class CompanyAgent implements CompanyService {
         if (text == null) {
             return null;
         }
-        String digits = text.replaceAll("[^0-9,.]", "");
+        String digits = text.replaceAll("[^0-9,.]", "").replaceAll("^[.,]+|[.,]+$", "");
         if (digits.isEmpty()) {
             return null;
         }

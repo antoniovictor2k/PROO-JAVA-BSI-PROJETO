@@ -11,7 +11,10 @@ import br.com.assistant.bot.handler.ConversationHandler;
 import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.AllowedChatsPolicy;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
+import br.com.assistant.company.CompanyAgent;
 import br.com.assistant.company.CompanyBridge;
+import br.com.assistant.company.NvidiaAgentBrain;
+import br.com.assistant.conversation.CompanyService;
 import br.com.assistant.config.AppConfig;
 import br.com.assistant.config.AppConfig.AiSettings;
 import br.com.assistant.config.AppConfig.TranscriptionSettings;
@@ -94,7 +97,12 @@ public final class App {
             handlers.add(new CompanyBridgeHandler(bridge, config.bot().commandPrefix()));
         }
         handlers.add(new CommandHandler(commands, config.bot().commandPrefix()));
-        handlers.add(new ConversationHandler(buildAssistant(config.ai()), speechToText,
+        Assistant assistant = buildAssistant(config.ai(), bridge);
+        if (telegram != null) {
+            // Avisos de andamento ("tô falando com a Equatorial") saem na hora, só por escrito.
+            assistant.onProgress((chat, text) -> telegram.sendText(chat, "⏳ _" + text + "_"));
+        }
+        handlers.add(new ConversationHandler(assistant, speechToText,
                 config.bot().commandPrefix(), config.bot().replyPrefix()));
 
         TextToSpeech voice = buildTextToSpeech(config.voice(), config.sessionDir());
@@ -172,8 +180,26 @@ public final class App {
      * Monta o Tonhão: a IA da NVIDIA interpreta as mensagens, com as palavras-chave de
      * reserva; as empresas, por enquanto, são simuladas.
      */
-    static Assistant buildAssistant(AiSettings ai) {
-        return new Assistant(buildIntentRecognizer(ai), new SimulatedCompanyService(), new PhraseBook());
+    static Assistant buildAssistant(AiSettings ai, CompanyBridge bridge) {
+        return new Assistant(buildIntentRecognizer(ai), buildCompanies(ai, bridge), new PhraseBook());
+    }
+
+    /**
+     * A Equatorial de verdade, quando há ponte com ela no WhatsApp e IA para conduzir a
+     * conversa; as outras empresas (e a Equatorial, sem isso) continuam simuladas.
+     */
+    private static CompanyService buildCompanies(AiSettings ai, CompanyBridge bridge) {
+        CompanyService simulated = new SimulatedCompanyService();
+        if (bridge == null || !ai.active()) {
+            log.info("Empresas: simuladas (dados fictícios).");
+            return simulated;
+        }
+        CompanyAgent equatorial = new CompanyAgent(bridge.company(), bridge,
+                new NvidiaAgentBrain(ai.apiKey(), ai.endpoint(), ai.model(), ai.timeout()));
+        log.info("Empresas: {} de verdade pelo WhatsApp; as outras simuladas.", bridge.company());
+        return (company, service, data) -> bridge.company().equalsIgnoreCase(company)
+                ? equatorial.fetch(company, service, data)
+                : simulated.fetch(company, service, data);
     }
 
     private static IntentRecognizer buildIntentRecognizer(AiSettings ai) {

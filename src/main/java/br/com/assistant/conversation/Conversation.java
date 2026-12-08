@@ -16,7 +16,9 @@ public class Conversation {
         /** Pedido montado: esperando o sim ou o não. */
         AWAITING_CONFIRMATION,
         /** Confirmado, mas falta o CPF. */
-        AWAITING_CPF
+        AWAITING_CPF,
+        /** A empresa pediu um dado que o cliente ainda não tinha dado. */
+        AWAITING_COMPANY_DATA
     }
 
     private Stage stage = Stage.IDLE;
@@ -24,6 +26,9 @@ public class Conversation {
     private Service service;
     private String company;
     private String cpf;
+    /** Dados que a empresa pediu e o cliente informou (ex.: número da instalação). */
+    private final java.util.Map<String, String> extraData = new java.util.LinkedHashMap<>();
+    private String pendingField;
 
     public Stage stage() {
         return stage;
@@ -70,11 +75,38 @@ public class Conversation {
         this.cpf = cpf;
     }
 
+    /** Dado que a empresa pediu e está esperando resposta do cliente. */
+    public String pendingField() {
+        return pendingField;
+    }
+
+    void askedFor(String field) {
+        this.pendingField = field;
+        this.stage = Stage.AWAITING_COMPANY_DATA;
+    }
+
+    void answer(String value) {
+        if (pendingField != null) {
+            extraData.put(pendingField, value);
+        }
+        pendingField = null;
+    }
+
+    /** Tudo o que a empresa pode pedir: o CPF e os dados extras já informados. */
+    java.util.Map<String, String> companyData() {
+        java.util.Map<String, String> data = new java.util.LinkedHashMap<>(extraData);
+        if (cpf != null) {
+            data.put(CompanyService.CPF, cpf);
+        }
+        return data;
+    }
+
     /** Encerra o pedido atual. O CPF e a apresentação continuam valendo. */
     void reset() {
         stage = Stage.IDLE;
         service = null;
         company = null;
+        pendingField = null;
     }
 
     /** O ponto da conversa descrito para a IA, que interpreta melhor sabendo o contexto. */
@@ -85,6 +117,7 @@ public class Conversation {
             case AWAITING_CONFIRMATION -> "o assistente perguntou se confirma a " + service.spoken()
                     + " da " + company + " (sim ou não)";
             case AWAITING_CPF -> "o assistente pediu o CPF do cliente";
+            case AWAITING_COMPANY_DATA -> "o assistente pediu ao cliente o seguinte dado: " + pendingField;
         };
     }
 }
