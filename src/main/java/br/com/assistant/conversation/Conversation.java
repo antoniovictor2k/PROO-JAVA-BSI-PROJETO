@@ -103,6 +103,13 @@ public class Conversation {
         return data;
     }
 
+    /** Pedido para outro titular: esquece o CPF e os dados extras do anterior. */
+    void forgetCustomer() {
+        cpf = null;
+        extraData.clear();
+        pendingField = null;
+    }
+
     /** Encerra o pedido atual. O CPF e a apresentação continuam valendo. */
     void reset() {
         stage = Stage.IDLE;

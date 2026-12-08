@@ -97,6 +97,12 @@ public class Assistant {
         return hour < 18 ? "Boa tarde" : "Boa noite";
     }
 
+    /** Pedido para outra pessoa ou outra conta: os dados do cliente anterior não servem. */
+    private static final java.util.regex.Pattern ANOTHER_HOLDER = java.util.regex.Pattern.compile(
+            "outr[oa]s? (cpf|titular|pessoa|conta|cliente|unidade|im[oó]vel|instala[cç][aã]o|casa)"
+                    + "|nov[oa] (cpf|titular|conta|cliente)|(trocar|mudar|alterar) (o |de )?cpf|cpf diferente",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
     /** Estado atual da conversa com o contato (usado nos testes). */
     Conversation conversationWith(String contact) {
         return conversations.computeIfAbsent(contact, c -> new Conversation());
@@ -126,6 +132,18 @@ public class Assistant {
         if (u.intent() == Intent.GOODBYE) {
             c.reset();
             return say(Moment.FAREWELL, values);
+        }
+        if (ANOTHER_HOLDER.matcher(text).find() || ANOTHER_HOLDER.matcher(u.corrected()).find()) {
+            // "Outro CPF", "outra conta", "novo titular": esquece os dados do cliente anterior.
+            log.info("Pedido para outro titular: esquecendo o CPF e os dados anteriores");
+            c.forgetCustomer();
+            if (!u.intent().isRequest() && u.cpf() == null) {
+                c.reset();
+                String fresh = "Claro! Vamos começar do zero para o outro titular. 🔄\n\n"
+                        + "Me diz o que você precisa: *segunda via da conta* ou *consulta de débitos*, e de qual empresa.";
+                return new Answer(fresh, "Claro! Vamos começar do zero para o outro titular. "
+                        + "Me diz o que você precisa: segunda via da conta ou consulta de débitos, e de qual empresa.");
+            }
         }
         if (c.stage() == Stage.AWAITING_COMPANY_DATA) {
             // A empresa pediu um dado: o que o cliente mandou é a resposta, do jeito que veio.
@@ -311,8 +329,10 @@ public class Assistant {
 
     private Answer result(Conversation c, Bill bill, Map<String, String> values) {
         if (bill.amount().signum() == 0) {
-            String none = "Boa notícia! Não encontrei contas em aberto na " + bold(bill.company()) + ".";
-            return new Answer(none + " Precisa de mais alguma coisa?",
+            String none = "✅ Boa notícia! Não encontrei contas em aberto na " + bold(bill.company()) + ".";
+            String protocol = bill.note() == null || bill.note().isBlank() ? ""
+                    : "\n▸ " + bill.note().strip();
+            return new Answer(none + protocol + "\n\nPrecisa de mais alguma coisa?",
                     "Boa notícia! Não encontrei contas em aberto na " + bill.company() + ". Precisa de mais alguma coisa?");
         }
         boolean hasDue = bill.dueDate() != null;

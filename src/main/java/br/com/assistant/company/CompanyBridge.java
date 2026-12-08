@@ -107,7 +107,7 @@ public class CompanyBridge implements MessageListener {
         }
     }
 
-    private void forgetPending() {
+    public void forgetPending() {
         synchronized (sinceLastSend) {
             sinceLastSend.clear();
         }

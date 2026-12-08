@@ -64,14 +64,47 @@ public class NvidiaAgentBrain implements AgentBrain {
     @Override
     public AgentDecision decide(String company, Service service, List<String> transcript, Set<String> knownData) {
         String markers = knownData.stream().map(k -> "{" + k + "}").collect(Collectors.joining(", "));
+        try {
+            return parse(complete(INSTRUCTIONS.formatted(company, service.spoken(), markers.isEmpty() ? "nenhum" : markers),
+                    String.join("\n", transcript), 300));
+        } catch (IOException e) {
+            throw new IllegalStateException("a IA não devolveu JSON válido: " + e.getMessage(), e);
+        }
+    }
+
+    private static final String CHOOSE = """
+            Você atende um cliente que pediu a %s na empresa %s. O robô da empresa perguntou algo \
+            e mostrou opções. Escolha a opção que mais ajuda a conseguir o que o cliente pediu. \
+            Se nenhuma servir, escolha a que leva ao assunto mais próximo. \
+            Responda SÓ com o número da opção da lista abaixo, nada mais.
+            """;
+
+    @Override
+    public String choose(String company, Service service, String question, List<String> options) {
+        StringBuilder user = new StringBuilder("Mensagem da empresa:\n").append(question).append("\n\nOpções:\n");
+        for (int i = 0; i < options.size(); i++) {
+            user.append(i + 1).append(". ").append(options.get(i)).append('\n');
+        }
+        String answer = complete(CHOOSE.formatted(service.spoken(), company), user.toString(), 10);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+").matcher(answer);
+        if (m.find()) {
+            int index = Integer.parseInt(m.group()) - 1;
+            if (index >= 0 && index < options.size()) {
+                return options.get(index);
+            }
+        }
+        return null;
+    }
+
+    /** Uma chamada ao modelo: instruções, mensagem, resposta em texto. */
+    private String complete(String system, String userText, int maxTokens) {
         ObjectNode body = json.createObjectNode();
         body.put("model", model);
         body.put("temperature", 0);
-        body.put("max_tokens", 300);
+        body.put("max_tokens", maxTokens);
         ArrayNode messages = body.putArray("messages");
-        messages.addObject().put("role", "system")
-                .put("content", INSTRUCTIONS.formatted(company, service.spoken(), markers.isEmpty() ? "nenhum" : markers));
-        messages.addObject().put("role", "user").put("content", String.join("\n", transcript));
+        messages.addObject().put("role", "system").put("content", system);
+        messages.addObject().put("role", "user").put("content", userText);
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                     .timeout(timeout)
@@ -83,7 +116,7 @@ public class NvidiaAgentBrain implements AgentBrain {
             if (response.statusCode() >= 400) {
                 throw new IllegalStateException("a IA respondeu HTTP " + response.statusCode());
             }
-            return parse(json.readTree(response.body()).path("choices").path(0).path("message").path("content").asText(""));
+            return json.readTree(response.body()).path("choices").path(0).path("message").path("content").asText("");
         } catch (IOException e) {
             throw new IllegalStateException("falha ao chamar a IA: " + e.getMessage(), e);
         } catch (InterruptedException e) {

@@ -78,6 +78,11 @@ class CompanyAgentTest {
             return new AgentDecision(AgentDecision.Action.WAIT, "", "", "", "", "");
         }
 
+        @Override
+        public String choose(String company, Service service, String question, List<String> options) {
+            return options.stream().filter(o -> o.toLowerCase().contains("fatura")).findFirst().orElse(null);
+        }
+
         private static AgentDecision reply(String text) {
             return new AgentDecision(AgentDecision.Action.REPLY, text, "", "", "", "");
         }
@@ -233,6 +238,42 @@ class CompanyAgentTest {
 
         assertEquals(List.of("Olá", "Olá", "5"), company.received);
         assertEquals(new BigDecimal("40.00"), bill.amount());
+    }
+
+    @Test
+    void finishesWhenThereIsNothingToPay() {
+        setUp(text -> text.equals("Olá")
+                ? List.of("O número de protocolo desse atendimento é 0028573753.",
+                        "Oi!\nNão existem contas em aberto para essa unidade consumidora.",
+                        "Deu tudo certo? Selecione:\nOpções: [Cadastrar depois] [Cadastrar agora]")
+                : List.of());
+
+        Bill bill = agent.fetch("Equatorial", Service.SECOND_COPY, Map.of("CPF", CPF));
+
+        assertEquals(0, bill.amount().signum());
+        assertEquals("Protocolo: 0028573753", bill.note());
+        assertEquals(List.of("Olá"), company.received, "não toca em nenhum botão da oferta");
+    }
+
+    @Test
+    void letsTheAiPickAnUnknownMenuOption() {
+        setUp(text -> switch (text) {
+            case "Olá" -> List.of("Qual assunto?\n1. Falta de energia\n2. Minhas faturas");
+            case "2" -> List.of("Seu valor é R$ 15,00, vencimento 05/01/2027");
+            default -> List.of();
+        });
+
+        Bill bill = agent.fetch("Equatorial", Service.SECOND_COPY, Map.of("CPF", CPF));
+
+        assertEquals(List.of("Olá", "2"), company.received);
+        assertEquals(new BigDecimal("15.00"), bill.amount());
+    }
+
+    @Test
+    void readsMenusAndButtons() {
+        assertEquals(Map.of("1", "Falta de Energia", "5", "Segunda via de Fatura"),
+                CompanyAgent.menu("1. Falta de Energia,\n5. Segunda via de Fatura,"));
+        assertEquals(List.of("Sim", "Não"), CompanyAgent.buttons("É para esse imóvel?\nOpções: [Sim] [Não]"));
     }
 
     @Test

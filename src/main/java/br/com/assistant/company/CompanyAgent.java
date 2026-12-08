@@ -66,6 +66,12 @@ public class CompanyAgent implements CompanyService {
     private static final Pattern ENDED = Pattern.compile(
             "não consigo te ajudar com esse assunto|atendimento (foi )?encerrado|conversa (foi )?encerrada",
             Pattern.CASE_INSENSITIVE);
+    /** A empresa disse que não há nada a pagar. */
+    private static final Pattern NO_DEBT = Pattern.compile(
+            "n[ãa]o (existem|existe|h[áa]|possui|tem) (contas|faturas|d[ée]bitos|pend[êe]ncias)[^.]*em aberto"
+                    + "|nenhuma (conta|fatura)[^.]*em aberto|sem (contas|faturas|d[ée]bitos) em aberto",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PROTOCOL = Pattern.compile("protocolo[^0-9]{0,30}(\\d{5,})", Pattern.CASE_INSENSITIVE);
     private static final Pattern ASKING = Pattern.compile(
             "\\?|digite|informe|selecione|escolha|qual|envie|responda|opç", Pattern.CASE_INSENSITIVE);
 
@@ -82,6 +88,8 @@ public class CompanyAgent implements CompanyService {
     private final Lessons lessons;
     private String lastReply;
     private String lastPrompt = "";
+    /** CPF da última conversa: outro CPF exige um atendimento novo na empresa. */
+    private String lastCpf;
     private int restarts;
     private Service activeService;
     private Instant lastActivity = Instant.EPOCH;
@@ -113,14 +121,18 @@ public class CompanyAgent implements CompanyService {
 
     @Override
     public synchronized Bill fetch(String company, Service service, Map<String, String> data) {
-        boolean resume = waitingForData && service == activeService
+        String cpf = data.get(CPF);
+        boolean sameHolder = lastCpf == null || java.util.Objects.equals(cpf, lastCpf);
+        lastCpf = cpf;
+        boolean resume = sameHolder && waitingForData && service == activeService
                 && Duration.between(lastActivity, Instant.now()).compareTo(STALE) < 0;
-        boolean continuing = resume || !start(service, data);
+        boolean continuing = resume || !start(service, data, sameHolder);
         waitingForData = false;
         try {
             return converse(data, continuing);
         } finally {
             if (!waitingForData) {
+                bridge.forgetPending(); // o que a empresa disse já foi usado; o próximo pedido começa do zero
                 bridge.detachAgent();
                 activeService = null;
             }
@@ -133,7 +145,7 @@ public class CompanyAgent implements CompanyService {
      *
      * @return true se mandou "Olá" e precisa esperar a empresa responder
      */
-    private boolean start(Service service, Map<String, String> data) {
+    private boolean start(Service service, Map<String, String> data, boolean sameHolder) {
         transcript.clear();
         inbox.clear();
         burst.clear();
@@ -143,7 +155,10 @@ public class CompanyAgent implements CompanyService {
         activeService = service;
         bridge.attachAgent(inbox);
         List<String> pending = bridge.pendingFromCompany(OPEN_CHAT);
-        if (!pending.isEmpty() && ASKING.matcher(String.join("\n", pending)).find()) {
+        String waiting = String.join("\n", pending);
+        // Não continua um atendimento já encerrado nem um que era de outro CPF.
+        boolean finished = NO_DEBT.matcher(waiting).find() || ENDED.matcher(waiting).find();
+        if (sameHolder && !finished && !pending.isEmpty() && ASKING.matcher(waiting).find()) {
             log.info("Agente {}: a conversa já estava aberta, continuando de onde parou", company);
             pending.forEach(text -> hear(text, data));
             return false;
@@ -176,6 +191,11 @@ public class CompanyAgent implements CompanyService {
                         + "\" não funcionou.");
             }
             lastPrompt = heard;
+            if (NO_DEBT.matcher(heard).find()) {
+                // Nada a pagar: entrega o resultado e encerra, sem seguir as ofertas da empresa.
+                log.info("Agente {}: a empresa disse que não há contas em aberto", company);
+                return new Bill(company, BigDecimal.ZERO, null, protocol());
+            }
             String option = menuChoice(heard, activeService);
             if (option != null) {
                 // Menu numerado com a opção do pedido: manda só o número, sem perguntar à IA.
@@ -184,6 +204,17 @@ public class CompanyAgent implements CompanyService {
                         + "; responda só com o número.");
                 say(option, data);
                 continue;
+            }
+            Map<String, String> items = menu(heard);
+            if (items.size() >= 2 && buttons(heard).isEmpty()) {
+                // Menu numerado sem opção conhecida para o pedido: a IA escolhe a mais adequada.
+                String picked = askToChoose(heard, List.copyOf(items.values()), data);
+                if (picked != null) {
+                    String number = items.entrySet().stream().filter(e -> e.getValue().equals(picked))
+                            .findFirst().map(Map.Entry::getKey).orElseThrow();
+                    say(number, data);
+                    continue;
+                }
             }
             if (!ASKING.matcher(heard).find() && listenMore(data)) {
                 // Só uma saudação ("Olá, sou a Clara"): o menu costuma vir logo depois.
@@ -255,6 +286,11 @@ public class CompanyAgent implements CompanyService {
     /** Responde tocando no botão certo, se a empresa mandou botões; senão escreve. */
     private void answer(String text, String heard, Map<String, String> data) {
         String label = optionFor(text, heard);
+        List<String> buttons = buttons(heard);
+        if (label == null && !buttons.isEmpty()) {
+            // A resposta não bate com nenhum botão: a IA escolhe o mais adequado ao pedido.
+            label = askToChoose(heard, buttons, data);
+        }
         if (label == null) {
             say(text, data);
             return;
@@ -270,6 +306,18 @@ public class CompanyAgent implements CompanyService {
         lastActivity = Instant.now();
     }
 
+    /** Número de protocolo que a empresa informou nesta conversa, ou "". */
+    private String protocol() {
+        String found = "";
+        for (String line : transcript) {
+            Matcher m = PROTOCOL.matcher(line);
+            if (m.find()) {
+                found = "Protocolo: " + m.group(1);
+            }
+        }
+        return found;
+    }
+
     private static String snippet(String text) {
         String line = text == null ? "" : text.strip().split("\n", 2)[0];
         return line.length() > 80 ? line.substring(0, 80) + "..." : line;
@@ -281,20 +329,8 @@ public class CompanyAgent implements CompanyService {
             return null;
         }
         reply = reply.replaceAll("[{}]", ""); // "{CPF}" também escolhe o botão "CPF ou CNPJ"
-        Matcher line = OPTIONS.matcher(heard);
-        String last = null;
-        while (line.find()) {
-            last = line.group(1);
-        }
-        if (last == null) {
-            return null;
-        }
+        List<String> labels = buttons(heard);
         String wanted = reply.strip().toLowerCase();
-        List<String> labels = new ArrayList<>();
-        Matcher m = OPTION.matcher(last);
-        while (m.find()) {
-            labels.add(m.group(1).strip());
-        }
         for (String label : labels) {
             if (label.equalsIgnoreCase(wanted)) {
                 return label;
@@ -305,6 +341,47 @@ public class CompanyAgent implements CompanyService {
             if (wanted.length() >= 2 && (l.contains(wanted) || wanted.contains(l))) {
                 return label;
             }
+        }
+        return null;
+    }
+
+    /** Textos dos botões da última mensagem com botões ("Opções: [A] [B]"). */
+    static List<String> buttons(String heard) {
+        Matcher line = OPTIONS.matcher(heard);
+        String last = null;
+        while (line.find()) {
+            last = line.group(1);
+        }
+        List<String> labels = new ArrayList<>();
+        if (last != null) {
+            Matcher m = OPTION.matcher(last);
+            while (m.find()) {
+                labels.add(m.group(1).strip());
+            }
+        }
+        return labels;
+    }
+
+    /** Opções de um menu numerado, na ordem: número → texto. */
+    static Map<String, String> menu(String heard) {
+        Map<String, String> items = new LinkedHashMap<>();
+        Matcher m = MENU_LINE.matcher(heard);
+        while (m.find()) {
+            items.put(m.group(1), m.group(2).replaceAll("[*,]+$", "").replace("*", "").strip());
+        }
+        return items;
+    }
+
+    /** Pergunta à IA qual das opções serve melhor ao pedido; null se ela não souber. */
+    private String askToChoose(String heard, List<String> options, Map<String, String> data) {
+        try {
+            String picked = brain.choose(company, activeService, mask(heard, data), options);
+            if (picked != null && options.contains(picked)) {
+                log.info("Agente {}: a IA escolheu a opção \"{}\"", company, picked);
+                return picked;
+            }
+        } catch (RuntimeException e) {
+            log.warn("Agente {}: a IA não conseguiu escolher a opção: {}", company, e.getMessage());
         }
         return null;
     }

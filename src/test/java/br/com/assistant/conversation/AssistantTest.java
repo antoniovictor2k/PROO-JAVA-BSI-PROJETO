@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -119,6 +120,32 @@ class AssistantTest {
         String first = say("oi");
 
         assertTrue(first.startsWith("Bom dia"), first); // 12h UTC = 9h em São Paulo
+    }
+
+    @Test
+    void asksTheCpfAgainForAnotherHolder() {
+        say("segunda via da Equatorial");
+        say("sim");
+        say(VALID_CPF);
+
+        say("quero a segunda via de outra conta da Equatorial");
+        String answer = say("sim");
+
+        assertEquals(Stage.AWAITING_CPF, stage());
+        assertTrue(answer.contains("CPF"), answer);
+    }
+
+    @Test
+    void startsOverWhenAskedForANewCpf() {
+        say("segunda via da Equatorial");
+        say("sim");
+        say(VALID_CPF);
+
+        String answer = say("quero iniciar uma nova conversa para outro CPF");
+
+        assertEquals(Stage.IDLE, stage());
+        assertTrue(answer.contains("outro titular"), answer);
+        assertNull(assistant.conversationWith(CONTACT).cpf());
     }
 
     @Test
