@@ -9,5 +9,11 @@ import java.time.LocalDate;
  * @param company empresa
  * @param amount  valor em reais
  * @param dueDate vencimento
+ * @param note    informação extra da empresa (ex.: linha digitável); vazio quando não há
  */
-public record Bill(String company, BigDecimal amount, LocalDate dueDate) { }
+public record Bill(String company, BigDecimal amount, LocalDate dueDate, String note) {
+
+    public Bill(String company, BigDecimal amount, LocalDate dueDate) {
+        this(company, amount, dueDate, "");
+    }
+}

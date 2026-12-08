@@ -31,7 +31,8 @@ public class SimulatedCompanyService implements CompanyService {
     }
 
     @Override
-    public Bill fetch(String company, Service service, String cpf) {
+    public Bill fetch(String company, Service service, java.util.Map<String, String> data) {
+        String cpf = data.getOrDefault(CPF, "");
         int seed = Math.abs((company + "|" + service + "|" + cpf).hashCode());
         // Entre R$ 60,00 e R$ 459,99
         BigDecimal amount = BigDecimal.valueOf(6_000 + seed % 40_000, 2).setScale(2, RoundingMode.UNNECESSARY);

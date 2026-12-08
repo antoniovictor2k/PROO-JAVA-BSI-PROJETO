@@ -38,6 +38,8 @@ public class CompanyBridge implements MessageListener {
     private final Path transcript;
     private final Deque<String> recentSends = new ArrayDeque<>();
     private volatile String requester;
+    /** Caixa de entrada do agente; enquanto houver uma, as respostas da empresa vão para ele. */
+    private volatile java.util.concurrent.BlockingQueue<String> agentInbox;
 
     /**
      * @param company       nome da empresa (ex.: Equatorial)
@@ -62,17 +64,37 @@ public class CompanyBridge implements MessageListener {
     /** Manda o texto para a empresa; as respostas voltam para {@code requesterChat}. */
     public void send(String requesterChat, String text) {
         requester = requesterChat;
+        remember(text);
+        record("Cliente -> " + company, text);
+        whatsapp.sendText(companyNumber, text);
+    }
+
+    /** O agente passa a receber as respostas da empresa, em vez do cliente. */
+    public void attachAgent(java.util.concurrent.BlockingQueue<String> inbox) {
+        this.agentInbox = inbox;
+    }
+
+    public void detachAgent() {
+        this.agentInbox = null;
+    }
+
+    /** Mensagem do agente para a empresa. */
+    public void sendAsAgent(String text) {
+        remember(text);
+        record("Tonhão -> " + company, text);
+        whatsapp.sendText(companyNumber, text);
+    }
+
+    private void remember(String text) {
         synchronized (recentSends) {
             recentSends.addLast(normalize(text));
             if (recentSends.size() > REMEMBERED_SENDS) {
                 recentSends.removeFirst();
             }
         }
-        record("Cliente -> " + company, text);
-        whatsapp.sendText(companyNumber, text);
     }
 
-    /** Mensagem nova na conversa com a empresa: repassa ao cliente. */
+    /** Mensagem nova na conversa com a empresa: vai para o agente ou para o cliente. */
     @Override
     public void onMessage(IncomingMessage message) {
         String text = message.hasText() ? message.text().strip()
@@ -80,6 +102,12 @@ public class CompanyBridge implements MessageListener {
                 : "[a empresa mandou algo sem texto: botão, imagem ou arquivo]";
         if (message.fromMe() || isOurOwn(text)) {
             return; // o que nós mesmos mandamos, lido de volta
+        }
+        java.util.concurrent.BlockingQueue<String> inbox = agentInbox;
+        if (inbox != null) {
+            record(company + " -> Tonhão", text);
+            inbox.offer(text);
+            return;
         }
         record(company + " -> Cliente", text);
         String target = requester;
