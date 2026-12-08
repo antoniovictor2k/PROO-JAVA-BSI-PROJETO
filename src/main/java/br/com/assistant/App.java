@@ -19,6 +19,7 @@ import br.com.assistant.conversation.FallbackIntentRecognizer;
 import br.com.assistant.conversation.IntentRecognizer;
 import br.com.assistant.conversation.KeywordIntentRecognizer;
 import br.com.assistant.conversation.NvidiaIntentRecognizer;
+import br.com.assistant.conversation.Moment;
 import br.com.assistant.conversation.PhraseBook;
 import br.com.assistant.conversation.SimulatedCompanyService;
 import br.com.assistant.messaging.AudioConverter;
@@ -79,6 +80,10 @@ public final class App {
         TextToSpeech voice = buildTextToSpeech(config.voice(), config.sessionDir());
         prepareFixedAudios(voice, whatsapp);
         Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot(), voice);
+        if (config.bot().waitNotice()) {
+            PhraseBook waits = new PhraseBook();
+            bot.announceWaitWith(() -> waits.say(Moment.RECEIVED, java.util.Map.of()));
+        }
 
         // Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado
         whatsapp.run(bot);

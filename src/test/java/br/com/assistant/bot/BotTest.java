@@ -293,6 +293,31 @@ class BotTest {
     }
 
     @Test
+    void announcesTheWaitBeforeAnsweringAVoiceMessage() {
+        List<String> spoken = new ArrayList<>();
+        Bot waiting = new Bot(gateway, handlers, new OwnerOnlyPolicy(settings.allowedNumbers()), settings,
+                new FakeVoice(false, spoken));
+        waiting.announceWaitWith(() -> "Só um instante.");
+
+        waiting.onMessage(voice("28", FRIEND, false, new AudioAttachment(new byte[] {1}, "audio/ogg")));
+
+        assertEquals(2, gateway.sent.size());
+        assertEquals("⏳ _Só um instante._", gateway.sent.get(0)[1]);
+        assertTrue(gateway.sent.get(1)[1].contains("segunda via"), gateway.sent.get(1)[1]);
+        assertEquals("Só um instante.", spoken.get(0));
+        assertEquals(2, gateway.audios.size());
+    }
+
+    @Test
+    void doesNotAnnounceTheWaitForText() {
+        bot.announceWaitWith(() -> "Só um instante.");
+
+        bot.onMessage(text("29", SELF, "/ping", true));
+
+        assertEquals(1, gateway.sent.size());
+    }
+
+    @Test
     void commandsStillWorkNextToTheConversation() {
         conversingBot("🤖").onMessage(text("24", SELF, "/ping", true));
 

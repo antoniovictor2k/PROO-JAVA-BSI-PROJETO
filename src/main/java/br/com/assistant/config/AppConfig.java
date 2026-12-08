@@ -69,15 +69,23 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
     /**
      * Regras de funcionamento do bot.
      *
-     * @param signature assinatura em itálico no fim das respostas; vazia não assina
+     * @param signature  assinatura em itálico no fim das respostas; vazia não assina
+     * @param waitNotice avisa "aguarde, estou analisando" ao receber um áudio
      */
     public record BotSettings(String commandPrefix, String replyPrefix,
-                              String selfNumber, Set<String> allowedNumbers, String signature) {
+                              String selfNumber, Set<String> allowedNumbers, String signature,
+                              boolean waitNotice) {
 
-        /** Sem assinatura. */
+        /** Sem assinatura e sem aviso de espera. */
         public BotSettings(String commandPrefix, String replyPrefix, String selfNumber,
                            Set<String> allowedNumbers) {
-            this(commandPrefix, replyPrefix, selfNumber, allowedNumbers, "");
+            this(commandPrefix, replyPrefix, selfNumber, allowedNumbers, "", false);
+        }
+
+        /** Sem aviso de espera. */
+        public BotSettings(String commandPrefix, String replyPrefix, String selfNumber,
+                           Set<String> allowedNumbers, String signature) {
+            this(commandPrefix, replyPrefix, selfNumber, allowedNumbers, signature, false);
         }
     }
 
@@ -142,7 +150,8 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                 props.getProperty("bot.reply-prefix", "").trim(),
                 PhoneNumbers.digitsOnly(required(props, "bot.self-number")),
                 parseNumbers(props.getProperty("bot.allowed-numbers", "")),
-                props.getProperty("bot.signature", "Assistente Tonhão").trim());
+                props.getProperty("bot.signature", "Assistente Tonhão").trim(),
+                Boolean.parseBoolean(props.getProperty("bot.wait-notice", "true").trim()));
 
         boolean headless = Boolean.parseBoolean(props.getProperty("whatsapp.headless", "false").trim());
         boolean debugDom = Boolean.parseBoolean(props.getProperty("bot.debug-dom", "false").trim());

@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Supplier;
 
 /**
  * Núcleo do bot: recebe mensagens e repassa à cadeia de handlers.
@@ -33,6 +34,8 @@ public class Bot implements MessageListener {
     /** Voz que repete a resposta em áudio. Null quando a síntese está desligada. */
     private final TextToSpeech voice;
     private final RecentMessageIds processedIds = new RecentMessageIds(500);
+    /** Fala de espera enviada ao receber um áudio; null não avisa. */
+    private Supplier<String> waitNotice;
     /** Textos que o bot acabou de enviar: voltam como mensagens novas na conversa consigo mesmo. */
     private final RecentMessageIds sentTexts = new RecentMessageIds(50);
 
@@ -71,7 +74,9 @@ public class Bot implements MessageListener {
         }
 
         long started = System.nanoTime();
-        Reply reply = runHandler(handler, message);
+        Reply reply = message.voice() && waitNotice != null
+                ? replyWhileWaiting(handler, message)
+                : runHandler(handler, message);
         if (reply == null || reply.text() == null || reply.text().isEmpty()) {
             return;
         }
@@ -84,6 +89,32 @@ public class Bot implements MessageListener {
         sentTexts.add(normalize(formatted));
         gateway.sendText(target, formatted);
         sendSpoken(target, audio);
+    }
+
+    /**
+     * Ao receber um áudio, avisa que está analisando (texto e áudio prontos) enquanto a
+     * transcrição e a IA trabalham em paralelo. Quem mandou o áudio não fica no vácuo.
+     */
+    public void announceWaitWith(Supplier<String> notice) {
+        this.waitNotice = notice;
+    }
+
+    private Reply replyWhileWaiting(MessageHandler handler, IncomingMessage message) {
+        CompletableFuture<Reply> working = CompletableFuture.supplyAsync(() -> runHandler(handler, message));
+        if (accessPolicy.isAllowed(message)) {
+            String target = replyTarget(message);
+            String notice = waitNotice.get();
+            CompletableFuture<AudioAttachment> audio = startSpeaking(notice);
+            String text = "⏳ _" + notice + "_";
+            sentTexts.add(normalize(text));
+            try {
+                gateway.sendText(target, text);
+            } catch (RuntimeException e) {
+                log.warn("Não consegui mandar o aviso de espera: {}", e.getMessage());
+            }
+            sendSpoken(target, audio);
+        }
+        return working.join();
     }
 
     private boolean isOwnReply(String text) {

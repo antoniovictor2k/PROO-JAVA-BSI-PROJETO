@@ -38,7 +38,8 @@ public class PhraseBook {
                 "Recebi seu áudio! Só um instante, que eu já tô ouvindo.",
                 "Certo, deixa eu entender direitinho o que você pediu.",
                 "Opa, chegou aqui! Me dá só um minutinho.",
-                "Entendido. Tô processando, já te respondo."));
+                "Entendido. Tô processando, já te respondo.",
+                "Aguarde só um instante, enquanto eu analiso a sua solicitação."));
         PHRASES.put(Moment.LONG_WAIT, List.of(
                 "Ainda tô aqui, viu? Só mais um pouquinho.",
                 "Tá demorando um pouco mais que o normal, mas já tô terminando.",

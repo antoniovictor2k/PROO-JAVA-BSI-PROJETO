@@ -104,8 +104,13 @@ class WhatsAppWebPage {
     /** Quanto esperar a pré-visualização abrir depois de escolher o arquivo. */
     private static final Duration PREVIEW_TIMEOUT = Duration.ofSeconds(15);
 
-    /** Quanto esperar o áudio aparecer na conversa depois do envio. */
-    private static final Duration UPLOAD_TIMEOUT = Duration.ofSeconds(45);
+
+    /**
+     * Quanto esperar o balão do áudio aparecer depois de clicar em enviar. O clique já mandou
+     * o áudio: o balão só demora enquanto o upload termina, e esperar por ele travaria a
+     * leitura das mensagens. Passado esse tempo, quem chamou cuida de reconhecer o balão.
+     */
+    private static final Duration SENT_BUBBLE_TIMEOUT = Duration.ofSeconds(4);
 
     /**
      * Gancho que impede a janela "Abrir arquivo" de abrir e guarda o campo que pediu por ela.
@@ -484,6 +489,9 @@ class WhatsAppWebPage {
 
             btn.click();
             setTimeout(() => { try { btn.click(); } catch (e) { /* ignora */ } }, 400);
+            // Áudio recém-chegado às vezes ainda não baixou e ignora o primeiro clique:
+            // clica de novo a cada 3 segundos até o arquivo aparecer.
+            let lastClick = Date.now();
 
             const toBase64 = (buf) => {
               const bytes = new Uint8Array(buf);
@@ -564,6 +572,10 @@ class WhatsAppWebPage {
                   }
                 });
                 return;
+              }
+              if (Date.now() - lastClick > 3000) {
+                lastClick = Date.now();
+                try { btn.click(); } catch (e) { /* ignora */ }
               }
               if (Date.now() - start > timeoutMs) {
                 done('erro: tempo esgotado'
@@ -1024,13 +1036,13 @@ class WhatsAppWebPage {
     /** Espera aparecer na conversa um balão enviado que não existia antes do envio. */
     private Set<String> waitForNewOutgoing(Set<String> before) {
         try {
-            return new WebDriverWait(driver, UPLOAD_TIMEOUT).until(d -> {
+            return new WebDriverWait(driver, SENT_BUBBLE_TIMEOUT).until(d -> {
                 Set<String> created = createdSince(before);
                 return created.isEmpty() ? null : created;
             });
         } catch (TimeoutException e) {
-            throw new TimeoutException("O áudio não apareceu na conversa depois do envio."
-                    + " Botões visíveis: " + visibleButtons(), e);
+            log.info("Envio de áudio: o balão ainda está subindo; sigo sem esperar");
+            return Set.of();
         }
     }
 

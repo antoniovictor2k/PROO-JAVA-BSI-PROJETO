@@ -48,7 +48,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
     private static final int MAX_SEEN_IDS = 1_000;
     private static final Duration HISTORY_LOAD_TIMEOUT = Duration.ofSeconds(30);
     private static final int STABLE_READS_REQUIRED = 5;
-    private static final Duration AUDIO_DOWNLOAD_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration AUDIO_DOWNLOAD_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration AUDIO_CONVERT_TIMEOUT = Duration.ofSeconds(60);
     /** Por quanto tempo um áudio enviado pode reaparecer com outro id. */
     private static final Duration OWN_AUDIO_WINDOW = Duration.ofMinutes(2);
@@ -136,7 +136,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
     }
 
     @Override
-    public void sendText(String toNumber, String text) {
+    public synchronized void sendText(String toNumber, String text) {
         if (page == null) {
             throw new MessagingException("WhatsApp Web ainda não foi aberto");
         }
@@ -157,7 +157,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
     }
 
     @Override
-    public void sendAudio(String toNumber, AudioAttachment audio) {
+    public synchronized void sendAudio(String toNumber, AudioAttachment audio) {
         if (page == null) {
             throw new MessagingException("WhatsApp Web ainda não foi aberto");
         }
@@ -473,7 +473,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
      * O WhatsApp manda OGG/Opus, que o Java não decodifica sozinho.
      */
     @Override
-    public AudioAttachment toWav16kMono(AudioAttachment source) {
+    public synchronized AudioAttachment toWav16kMono(AudioAttachment source) {
         if (page == null) {
             throw new AudioConversionException("WhatsApp Web ainda não foi aberto");
         }
@@ -483,6 +483,19 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
         return wav;
     }
 
+    /**
+     * Já entrega o áudio em WAV: a conversão usa o navegador, e assim a transcrição pode rodar
+     * em paralelo com o envio da mensagem de espera sem disputar o navegador.
+     */
+    private AudioAttachment asWav(AudioAttachment audio) {
+        try {
+            return toWav16kMono(audio);
+        } catch (AudioConversionException | WebDriverException e) {
+            log.debug("Conversão antecipada falhou; a transcrição tenta de novo: {}", e.getMessage());
+            return audio;
+        }
+    }
+
     /** Tenta baixar o áudio do balão; em caso de falha, registra o motivo e devolve a mensagem sem anexo. */
     private WebMessage attachAudio(WebMessage message) {
         try {
@@ -490,7 +503,7 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             if (download.succeeded()) {
                 log.info("Áudio baixado: data-id={} {} bytes ({})",
                         message.dataId(), download.audio().data().length, download.audio().mimeType());
-                return message.withAudio(download.audio());
+                return message.withAudio(asWav(download.audio()));
             }
             log.warn("Não consegui baixar o áudio {}: {}", message.dataId(), download.error());
             return message;
