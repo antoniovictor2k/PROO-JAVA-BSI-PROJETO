@@ -31,6 +31,8 @@ public class Bot implements MessageListener {
     /** Voz que repete a resposta em áudio. Null quando a síntese está desligada. */
     private final TextToSpeech voice;
     private final RecentMessageIds processedIds = new RecentMessageIds(500);
+    /** Textos que o bot acabou de enviar: voltam como mensagens novas na conversa consigo mesmo. */
+    private final RecentMessageIds sentTexts = new RecentMessageIds(50);
 
     /** Bot que responde só por texto. */
     public Bot(MessagingGateway gateway, List<MessageHandler> handlers,
@@ -50,6 +52,9 @@ public class Bot implements MessageListener {
 
     @Override
     public void onMessage(IncomingMessage message) {
+        if (message.fromMe() && message.hasText() && isOwnReply(message.text())) {
+            return; // resposta do próprio bot lida de volta: responder criaria um laço
+        }
         MessageHandler handler = pickHandler(message);
         if (handler == null) {
             return; // nenhum handler reconheceu a mensagem (ex.: texto comum do dia a dia)
@@ -68,8 +73,19 @@ public class Bot implements MessageListener {
             return;
         }
         String target = replyTarget(message);
-        gateway.sendText(target, format(reply));
+        String formatted = format(reply);
+        sentTexts.add(normalize(formatted));
+        gateway.sendText(target, formatted);
         speak(target, reply);
+    }
+
+    private boolean isOwnReply(String text) {
+        return sentTexts.contains(normalize(text));
+    }
+
+    /** O WhatsApp devolve o texto com espaços e quebras de linha arrumados de outro jeito. */
+    private static String normalize(String text) {
+        return text.replaceAll("\\s+", " ").strip();
     }
 
     /**

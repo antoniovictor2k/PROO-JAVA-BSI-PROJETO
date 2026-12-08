@@ -5,14 +5,22 @@ import br.com.assistant.bot.command.CommandRegistry;
 import br.com.assistant.bot.command.EchoCommand;
 import br.com.assistant.bot.command.HelpCommand;
 import br.com.assistant.bot.command.PingCommand;
-import br.com.assistant.bot.handler.AudioTranscriptionHandler;
 import br.com.assistant.bot.handler.CommandHandler;
+import br.com.assistant.bot.handler.ConversationHandler;
 import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
 import br.com.assistant.config.AppConfig;
+import br.com.assistant.config.AppConfig.AiSettings;
 import br.com.assistant.config.AppConfig.TranscriptionSettings;
 import br.com.assistant.config.AppConfig.VoiceSettings;
 import br.com.assistant.config.PhoneNumbers;
+import br.com.assistant.conversation.Assistant;
+import br.com.assistant.conversation.FallbackIntentRecognizer;
+import br.com.assistant.conversation.IntentRecognizer;
+import br.com.assistant.conversation.KeywordIntentRecognizer;
+import br.com.assistant.conversation.NvidiaIntentRecognizer;
+import br.com.assistant.conversation.PhraseBook;
+import br.com.assistant.conversation.SimulatedCompanyService;
 import br.com.assistant.messaging.AudioConverter;
 import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
 import br.com.assistant.speech.AzureTextToSpeech;
@@ -64,7 +72,8 @@ public final class App {
         SpeechToText speechToText = buildSpeechToText(config.transcription(), whatsapp);
         List<MessageHandler> handlers = List.of(
                 new CommandHandler(commands, config.bot().commandPrefix()),
-                new AudioTranscriptionHandler(speechToText));
+                new ConversationHandler(buildAssistant(config.ai()), speechToText,
+                        config.bot().commandPrefix(), config.bot().replyPrefix()));
 
         TextToSpeech voice = buildTextToSpeech(config.voice());
         Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot(), voice);
@@ -88,6 +97,26 @@ public final class App {
     /** Envolve o provedor para que erros temporários do servidor não derrubem a transcrição. */
     private static SpeechToText withRetry(SpeechToText provider) {
         return new RetryingSpeechToText(provider, TRANSCRIPTION_ATTEMPTS, TRANSCRIPTION_RETRY_DELAY);
+    }
+
+    /**
+     * Monta o Tonhão: a IA da NVIDIA interpreta as mensagens, com as palavras-chave de
+     * reserva; as empresas, por enquanto, são simuladas.
+     */
+    static Assistant buildAssistant(AiSettings ai) {
+        return new Assistant(buildIntentRecognizer(ai), new SimulatedCompanyService(), new PhraseBook());
+    }
+
+    private static IntentRecognizer buildIntentRecognizer(AiSettings ai) {
+        IntentRecognizer keywords = new KeywordIntentRecognizer();
+        if (!ai.active()) {
+            log.info("Interpretação das mensagens: só palavras-chave (sem IA).");
+            return keywords;
+        }
+        log.info("Interpretação das mensagens: IA da NVIDIA ({}) + palavras-chave.", ai.model());
+        return new FallbackIntentRecognizer(List.of(
+                new NvidiaIntentRecognizer(ai.apiKey(), ai.endpoint(), ai.model(), ai.timeout()),
+                keywords));
     }
 
     /**

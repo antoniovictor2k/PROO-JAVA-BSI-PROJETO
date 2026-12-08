@@ -6,9 +6,14 @@ import br.com.assistant.bot.command.HelpCommand;
 import br.com.assistant.bot.command.PingCommand;
 import br.com.assistant.bot.handler.AudioTranscriptionHandler;
 import br.com.assistant.bot.handler.CommandHandler;
+import br.com.assistant.bot.handler.ConversationHandler;
 import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
 import br.com.assistant.config.AppConfig.BotSettings;
+import br.com.assistant.conversation.Assistant;
+import br.com.assistant.conversation.KeywordIntentRecognizer;
+import br.com.assistant.conversation.PhraseBook;
+import br.com.assistant.conversation.SimulatedCompanyService;
 import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.IncomingMessage;
 import br.com.assistant.messaging.MessagingGateway;
@@ -22,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -218,5 +224,55 @@ class BotTest {
 
         assertEquals(1, gateway.sent.size(), "falha na voz não pode derrubar a resposta escrita");
         assertTrue(gateway.audios.isEmpty());
+    }
+
+    /** Bot com o Tonhão no lugar da simples repetição do áudio. */
+    private Bot conversingBot(String replyPrefix) {
+        BotSettings conversing = new BotSettings("/", replyPrefix, SELF, Set.of(FRIEND));
+        CommandRegistry commands = new CommandRegistry();
+        commands.register(new PingCommand());
+        Assistant tonhao = new Assistant(new KeywordIntentRecognizer(), new SimulatedCompanyService(),
+                new PhraseBook(new Random(5)));
+        return new Bot(gateway, List.of(
+                new CommandHandler(commands, "/"),
+                new ConversationHandler(tonhao, new FakeSpeechToText(), "/", replyPrefix)),
+                new OwnerOnlyPolicy(conversing.allowedNumbers()), conversing);
+    }
+
+    @Test
+    void answersPlainTextFollowingTheScript() {
+        conversingBot("🤖").onMessage(text("20", FRIEND, "oi", false));
+
+        assertEquals(1, gateway.sent.size());
+        assertTrue(gateway.sent.get(0)[1].contains("Tonhão"), gateway.sent.get(0)[1]);
+    }
+
+    @Test
+    void answersTheVoiceMessageInsteadOfRepeatingIt() {
+        AudioAttachment audio = new AudioAttachment(new byte[] {1, 2, 3}, "audio/ogg");
+        conversingBot("🤖").onMessage(voice("21", FRIEND, false, audio));
+
+        String answer = gateway.sent.get(0)[1];
+        assertTrue(answer.contains("Equatorial"), answer);
+        assertTrue(!answer.contains("Você disse"), answer);
+    }
+
+    /** Sem prefixo nas respostas, só a lembrança do que foi enviado evita o laço. */
+    @Test
+    void doesNotAnswerItsOwnReplyReadBack() {
+        Bot conversing = conversingBot("");
+        conversing.onMessage(text("22", SELF, "oi", true));
+        String ownReply = gateway.sent.get(0)[1];
+
+        conversing.onMessage(text("23", SELF, ownReply.replace(". ", ".\n"), true));
+
+        assertEquals(1, gateway.sent.size());
+    }
+
+    @Test
+    void commandsStillWorkNextToTheConversation() {
+        conversingBot("🤖").onMessage(text("24", SELF, "/ping", true));
+
+        assertTrue(gateway.sent.get(0)[1].startsWith("🤖 pong"));
     }
 }

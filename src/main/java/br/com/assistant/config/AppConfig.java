@@ -1,5 +1,6 @@
 package br.com.assistant.config;
 
+import br.com.assistant.conversation.NvidiaIntentRecognizer;
 import br.com.assistant.speech.AzureTextToSpeech;
 import br.com.assistant.transcription.NvidiaSpeechToText;
 
@@ -23,10 +24,29 @@ import java.util.stream.Collectors;
  * @param headless      true para rodar o navegador sem janela (só pelo terminal)
  * @param debugDom      true para gravar o HTML da conversa em session/dom-dump.html (diagnóstico)
  * @param transcription chaves e opções dos provedores de transcrição (NVIDIA e Vosk)
+ * @param voice         resposta falada
+ * @param ai            IA que entende o que o cliente quis dizer
  */
 public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                         boolean headless, boolean debugDom, TranscriptionSettings transcription,
-                        VoiceSettings voice) {
+                        VoiceSettings voice, AiSettings ai) {
+
+    /**
+     * IA que interpreta as mensagens do cliente.
+     *
+     * @param enabled  se a IA é usada; desligada, só as palavras-chave
+     * @param apiKey   chave da NVIDIA (a mesma da transcrição)
+     * @param endpoint endereço do serviço de texto da NVIDIA
+     * @param model    modelo de linguagem
+     * @param timeout  tempo máximo de espera pela resposta
+     */
+    public record AiSettings(boolean enabled, String apiKey, String endpoint, String model, Duration timeout) {
+
+        /** Ligada e com chave. */
+        public boolean active() {
+            return enabled && apiKey != null && !apiKey.isBlank();
+        }
+    }
 
     /**
      * Configuração da resposta falada.
@@ -132,7 +152,15 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                 props.getProperty("voice.system-name", "").trim(),
                 (int) parseLong(props.getProperty("voice.max-chars", "600")));
 
-        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription, voice);
+        AiSettings ai = new AiSettings(
+                Boolean.parseBoolean(props.getProperty("ai.enabled", "true").trim()),
+                transcription.nvidiaApiKey(),
+                props.getProperty("ai.endpoint", NvidiaIntentRecognizer.DEFAULT_ENDPOINT).trim(),
+                props.getProperty("ai.model", NvidiaIntentRecognizer.DEFAULT_MODEL).trim(),
+                Duration.ofSeconds(parseLong(props.getProperty("ai.timeout-seconds",
+                        String.valueOf(NvidiaIntentRecognizer.DEFAULT_TIMEOUT.toSeconds())))));
+
+        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription, voice, ai);
     }
 
     private static String required(Properties props, String key) {

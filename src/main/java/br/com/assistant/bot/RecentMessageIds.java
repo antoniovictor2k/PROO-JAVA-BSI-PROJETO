@@ -27,4 +27,9 @@ class RecentMessageIds {
         }
         return ids.putIfAbsent(id, Boolean.TRUE) == null;
     }
+
+    /** @return true se o ID já foi visto */
+    synchronized boolean contains(String id) {
+        return id != null && ids.containsKey(id);
+    }
 }

@@ -9,7 +9,7 @@ fornecedores (Equatorial e outros) no lugar dele, devolvendo a resposta em texto
 
 - [x] **Parte 1** — Conexão com o WhatsApp (Selenium + WhatsApp Web) e bot de comandos
 - [x] **Parte 2** — Transcrição de áudio (NVIDIA principal; Vosk local como reserva)
-- [ ] Parte 3 — IA (respostas inteligentes)
+- [x] **Parte 3** — IA: o Tonhão conversa seguindo um roteiro (NVIDIA entende o pedido; empresas ainda simuladas)
 - [x] **Parte 4** — Áudio de saída (Azure com a voz do Antonio; voz do sistema, Daniel, como reserva)
 - [ ] Parte 5 — Fornecedores (Equatorial + 2)
 - [ ] Parte 6 — OCR
@@ -76,6 +76,27 @@ Com as duas opções ativas, a NVIDIA é tentada primeiro e o Vosk local fica de
 nuvem falhar (sem crédito, fora do ar, sem internet), o bot cai sozinho para a transcrição
 local e continua funcionando.
 
+#### Conversa (o Tonhão)
+
+O bot não repete mais o que o cliente disse: ele **conversa**, seguindo o roteiro do Tonhão.
+Entende o pedido, confirma, pede o CPF e responde com o resultado. Cada momento do roteiro
+(apresentação, confirmação, espera, resultado, despedida...) tem várias falas, e o bot sorteia
+uma sem repetir a anterior. As falas estão em `PhraseBook`.
+
+Para entender o que o cliente quis dizer, o bot usa a **IA da NVIDIA**, com a mesma
+`nvidia.api-key` da transcrição. Ela corrige as palavras que a transcrição troca: "segunda vida
+da equatorio" vira "segunda via da Equatorial", e "quanto eu devo na clara" vira um pedido de
+débitos da Claro. O modelo padrão (`nvidia/nemotron-3.5-bolt-e4b`) responde em cerca de 1
+segundo. Se a IA falhar ou demorar mais que `ai.timeout-seconds`, o bot entende por
+palavras-chave, que funcionam sem internet. Para usar só as palavras-chave, `ai.enabled=false`.
+
+Por enquanto as empresas são **simuladas** (`SimulatedCompanyService`): valor e vencimento são
+fictícios, mas sempre os mesmos para a mesma empresa e o mesmo CPF. A integração de verdade
+(Parte 5) entra como outra implementação de `CompanyService`, sem mexer na conversa.
+
+As falas de espera ("Recebi seu áudio!", "Ainda tô aqui, viu?") já estão no roteiro, mas ainda
+não são enviadas: hoje a resposta chega em poucos segundos, e um aviso a mais só a atrasaria.
+
 #### Resposta falada
 
 Vem ligada por padrão e também **não precisa de configuração**: sem chave, o bot usa a voz do
@@ -131,12 +152,21 @@ No WhatsApp, abra a conversa com você mesmo ("Você" / "Mensagem para mim") e e
 | `/eco olá` | 🤖 olá |
 | `/ajuda` | lista de comandos |
 
-Para a transcrição, grave uma **mensagem de voz** na própria conversa com você mesmo.
-O bot responde com o texto que ele entendeu, no formato:
+Para conversar com o Tonhão, mande um **texto comum** ou uma **mensagem de voz** na própria
+conversa com você mesmo. Um exemplo de conversa:
 
 ```
-🤖 Você disse: quero minha segunda via da Equatorial
+Você:   quero a segunda vida da equatorio
+Tonhão: Só pra confirmar: é a segunda via da conta da Equatorial? Se for isso mesmo, é só dizer sim.
+Você:   é isso aí, pode mandar
+Tonhão: Pra continuar, preciso do seu CPF. Pode me mandar?
+Você:   (CPF)
+Tonhão: Tô aqui na fila da Equatorial, mas pode deixar que eu espero no seu lugar.
+        Pronto! Sua conta da Equatorial é de R$ 385,74, com vencimento no dia 7 de janeiro.
 ```
+
+A qualquer momento dá para dizer "cancela" ou "tchau". O CPF fica guardado durante a execução,
+então o próximo pedido não pergunta de novo.
 
 Logo depois da mensagem escrita chega um **áudio** falando a mesma resposta. Vale para
 qualquer resposta do bot, inclusive a dos comandos. Para desligar, use `voice.enabled=false`.
@@ -171,8 +201,20 @@ src/main/java/br/com/assistant
 │   ├── command/                 # comandos (/ping, /eco, /ajuda)
 │   ├── handler/                 # cadeia de tratamento (Chain of Responsibility)
 │   │   ├── CommandHandler              # trata textos iniciados com o prefixo
-│   │   └── AudioTranscriptionHandler   # trata mensagens de voz
+│   │   ├── ConversationHandler         # conversa: textos comuns e mensagens de voz
+│   │   └── AudioTranscriptionHandler   # só transcreve e repete (versão anterior)
 │   └── policy/                  # quem pode usar o bot
+├── conversation/                 # o Tonhão: roteiro e conversa
+│   ├── Assistant                     # conduz a conversa (máquina de estados)
+│   ├── Conversation                  # estado da conversa com cada contato
+│   ├── PhraseBook / Moment           # falas do roteiro, sorteadas sem repetir
+│   ├── IntentRecognizer              # contrato: o que o cliente quis dizer (Strategy)
+│   ├── NvidiaIntentRecognizer        # IA da NVIDIA, corrige palavras trocadas
+│   ├── KeywordIntentRecognizer       # reserva por palavras-chave, sem internet
+│   ├── FallbackIntentRecognizer      # encadeia a IA e as palavras-chave
+│   ├── Companies                     # empresas conhecidas e seus erros de transcrição
+│   ├── CompanyService                # contrato do canal com as empresas
+│   └── SimulatedCompanyService       # empresa simulada, com dados fictícios
 ├── text/                         # tratamento do texto reconhecido
 │   ├── SpokenNumbers                 # número por extenso vira algarismo
 │   └── Cpf                           # valida e formata CPF
@@ -203,7 +245,7 @@ src/main/java/br/com/assistant
 | Observer | `MessageListener`, avisado pelo `SeleniumWhatsAppClient` | Quem recebe a mensagem não depende de quem a entrega |
 | Command | `Command` + `CommandRegistry` | Novo comando = nova classe, sem alterar o `Bot` |
 | Strategy | `AccessPolicy` / `OwnerOnlyPolicy` e `SpeechToText` (NVIDIA, Vosk) | Regras de acesso e provedores de transcrição intercambiáveis |
-| Chain of Responsibility | `MessageHandler` + `CommandHandler` / `AudioTranscriptionHandler` | Adicionar novos tipos de mensagem sem alterar o `Bot` |
+| Chain of Responsibility | `MessageHandler` + `CommandHandler` / `ConversationHandler` | Adicionar novos tipos de mensagem sem alterar o `Bot` |
 | Circuit Breaker (simples) | `FallbackSpeechToText` | Pausar um provedor por 60s depois de 429/5xx/timeout e tentar o próximo |
 | Decorator | `RetryingSpeechToText` | Repetir a chamada em falhas temporárias sem alterar os provedores |
 | Decorator | `NormalizingSpeechToText` | Padronizar os números do texto sem alterar os provedores |
@@ -211,6 +253,10 @@ src/main/java/br/com/assistant
 | Strategy | `TextToSpeech` (Azure, sistema) | Trocar a voz da resposta sem mexer no `Bot` |
 | Chain of Responsibility | `FallbackTextToSpeech` | Se a voz da nuvem falhar, a do sistema assume |
 | Decorator | `ShortenedTextToSpeech` | Limitar o tamanho do áudio sem alterar as vozes |
+| Strategy | `IntentRecognizer` (IA da NVIDIA, palavras-chave) | Trocar a forma de entender o cliente sem mexer na conversa |
+| Chain of Responsibility | `FallbackIntentRecognizer` | Se a IA falhar ou não entender, as palavras-chave tentam |
+| State (máquina de estados) | `Conversation.Stage` usado pelo `Assistant` | A mesma frase ("sim") significa coisas diferentes em cada ponto da conversa |
+| Strategy | `CompanyService` / `SimulatedCompanyService` | A integração real com as empresas entra sem mexer na conversa |
 | Specification | `Cpf.isValid` usado por `VoskNumberSearch` | A regra do dígito verificador escolhe entre as hipóteses do reconhecedor |
 
 ## Convenções
