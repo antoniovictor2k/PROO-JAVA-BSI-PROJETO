@@ -62,6 +62,12 @@ public class CompanyAgent implements CompanyService {
     private static final Pattern OPTION = Pattern.compile("\\[([^\\]]+)\\]");
     /** Conversa aberta com a empresa há menos tempo que isso é continuada, sem novo "Olá". */
     private static final Duration OPEN_CHAT = Duration.ofMinutes(15);
+    /** A empresa pergunta se quer continuar no mesmo atendimento. */
+    private static final Pattern ANYTHING_ELSE = Pattern.compile(
+            "mais alguma coisa|algo mais|em que mais|outra d[úu]vida", Pattern.CASE_INSENSITIVE);
+    /** Pesquisa de satisfação do fim do atendimento. */
+    private static final Pattern SURVEY = Pattern.compile(
+            "o que achou|satisfeit|avali|d[êe] uma nota|como foi o atendimento", Pattern.CASE_INSENSITIVE);
     /** A empresa encerrou o atendimento e é preciso começar outro. */
     private static final Pattern ENDED = Pattern.compile(
             "não consigo te ajudar com esse assunto|atendimento (foi )?encerrado|conversa (foi )?encerrada",
@@ -91,6 +97,9 @@ public class CompanyAgent implements CompanyService {
     /** CPF da última conversa: outro CPF exige um atendimento novo na empresa. */
     private String lastCpf;
     private int restarts;
+    /** Pedido de outro titular: o atendimento que a empresa ainda tem aberto precisa ser encerrado. */
+    private boolean closeOldSession;
+    private boolean reopening;
     private Service activeService;
     private Instant lastActivity = Instant.EPOCH;
     private boolean waitingForData;
@@ -152,6 +161,8 @@ public class CompanyAgent implements CompanyService {
         lastReply = null;
         lastPrompt = "";
         restarts = 0;
+        closeOldSession = true; // atendimento novo: nunca reaproveita o anterior (pode ser de outro CPF)
+        reopening = false;
         activeService = service;
         bridge.attachAgent(inbox);
         List<String> pending = bridge.pendingFromCompany(OPEN_CHAT);
@@ -174,7 +185,52 @@ public class CompanyAgent implements CompanyService {
                 throw new CompanyUnavailableException("a " + company + " não respondeu no WhatsApp");
             }
             listen = true;
+            if (reopening) {
+                listenMore(data); // o encerramento costuma vir em várias mensagens (campanha, pesquisa)
+            }
             String heard = String.join("\n", burst);
+            if (closeOldSession && ANYTHING_ELSE.matcher(heard).find()) {
+                // Outro titular: "Posso ajudar com mais alguma coisa?" → Não. Com "Sim" a empresa
+                // reaproveitaria o CPF do atendimento anterior.
+                closeOldSession = false;
+                reopening = true;
+                String no = buttons(heard).stream()
+                        .filter(b -> b.equalsIgnoreCase("Não") || b.equalsIgnoreCase("Nao"))
+                        .findFirst().orElse(null);
+                log.info("Agente {}: outro titular, encerrando o atendimento anterior", company);
+                if (no != null) {
+                    transcript.add("Você: [botão] " + no);
+                    lastReply = no;
+                    bridge.chooseOption(no);
+                } else {
+                    say("Não", data);
+                }
+                continue;
+            }
+            if (reopening && SURVEY.matcher(heard).find()) {
+                // Pesquisa de satisfação no fim do atendimento: responde e espera a despedida.
+                Map<String, String> grades = menu(heard);
+                String grade = grades.entrySet().stream()
+                        .filter(e -> e.getValue().toLowerCase().contains("muito satisfeito"))
+                        .map(Map.Entry::getKey).findFirst()
+                        .orElse(grades.isEmpty() ? "5" : grades.keySet().stream()
+                                .max(java.util.Comparator.comparingInt(Integer::parseInt)).orElse("5"));
+                log.info("Agente {}: respondendo a pesquisa de satisfação com {}", company, grade);
+                say(grade, data);
+                if (!listen(data)) {
+                    burst.clear(); // sem despedida: segue para o "Olá"
+                }
+                heard = String.join("\n", burst);
+            }
+            if (reopening && menuChoice(heard, activeService) == null) {
+                // Atendimento anterior encerrado: começa um novo, que vai pedir o CPF de novo.
+                reopening = false;
+                transcript.add("(atendimento anterior encerrado; começando um novo com Olá)");
+                lastReply = null;
+                say("Olá", data);
+                continue;
+            }
+            reopening = false;
             if (ENDED.matcher(heard).find()) {
                 // A empresa encerrou o atendimento: começa outro, até duas vezes.
                 if (restarts++ >= 2) {

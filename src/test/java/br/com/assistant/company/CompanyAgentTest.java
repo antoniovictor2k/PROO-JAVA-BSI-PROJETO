@@ -277,6 +277,27 @@ class CompanyAgentTest {
     }
 
     @Test
+    void answersNoToCloseThePreviousSession() {
+        setUp(text -> switch (text) {
+            case "Olá" -> company.received.size() == 1
+                    ? List.of("Posso te ajudar com mais alguma coisa?\nOpções: [Sim] [Não]")
+                    : List.of("Escolha:\n5. Segunda via de Fatura");
+            case "Não" -> List.of("Quer concorrer a prêmios? Saiba mais",
+                    "Antes de encerrar, você pode me contar o que achou da nossa conversa?",
+                    "5 - Muito satisfeito\n4 - Satisfeito\n1 - Muito insatisfeito");
+            case "5" -> company.received.contains("Não") && company.received.stream().filter("Olá"::equals).count() == 1
+                    ? List.of("Obrigada pela avaliação!")
+                    : List.of("Seu valor é R$ 25,00, vencimento 05/01/2027");
+            default -> List.of();
+        });
+
+        Bill bill = agent.fetch("Equatorial", Service.SECOND_COPY, Map.of("CPF", CPF));
+
+        assertEquals(List.of("Olá", "Não", "5", "Olá", "5"), company.received);
+        assertEquals(new BigDecimal("25.00"), bill.amount());
+    }
+
+    @Test
     void readsBrazilianAmounts() {
         assertEquals(new BigDecimal("1234.56"), CompanyAgent.parseAmount("R$ 1.234,56"));
         assertEquals(new BigDecimal("87.90"), CompanyAgent.parseAmount("87,90"));
