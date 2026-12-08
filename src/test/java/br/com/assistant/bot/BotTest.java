@@ -12,10 +12,13 @@ import br.com.assistant.config.AppConfig.BotSettings;
 import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.IncomingMessage;
 import br.com.assistant.messaging.MessagingGateway;
+import br.com.assistant.speech.SpeechSynthesisException;
+import br.com.assistant.speech.TextToSpeech;
 import br.com.assistant.transcription.SpeechToText;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,13 +33,37 @@ class BotTest {
     private static final String FRIEND = "5598911112222";
     private static final String STRANGER = "5511933334444";
 
-    /** Gateway falso: guarda as mensagens em vez de enviar. */
+    /** Gateway falso: guarda o que seria enviado em vez de enviar. */
     private static class FakeGateway implements MessagingGateway {
         final List<String[]> sent = new ArrayList<>();
+        final List<AudioAttachment> audios = new ArrayList<>();
 
         @Override
         public void sendText(String toNumber, String text) {
             sent.add(new String[] {toNumber, text});
+        }
+
+        @Override
+        public void sendAudio(String toNumber, AudioAttachment audio) {
+            audios.add(audio);
+        }
+    }
+
+    /** Voz falsa: guarda o que falou e, se pedido, falha sempre. */
+    private record FakeVoice(boolean fails, List<String> spoken) implements TextToSpeech {
+
+        @Override
+        public String name() {
+            return "falsa";
+        }
+
+        @Override
+        public AudioAttachment synthesize(String text) {
+            spoken.add(text);
+            if (fails) {
+                throw new SpeechSynthesisException("voz fora do ar");
+            }
+            return new AudioAttachment(text.getBytes(StandardCharsets.UTF_8), "audio/wav");
         }
     }
 
@@ -55,19 +82,27 @@ class BotTest {
 
     private FakeGateway gateway;
     private Bot bot;
+    private BotSettings settings;
+    private List<MessageHandler> handlers;
 
     @BeforeEach
     void setUp() {
         gateway = new FakeGateway();
-        BotSettings settings = new BotSettings("/", "🤖", SELF, Set.of(FRIEND));
+        settings = new BotSettings("/", "🤖", SELF, Set.of(FRIEND));
         CommandRegistry commands = new CommandRegistry();
         commands.register(new PingCommand())
                 .register(new EchoCommand())
                 .register(new HelpCommand(commands, "/"));
-        List<MessageHandler> handlers = List.of(
+        handlers = List.of(
                 new CommandHandler(commands, "/"),
                 new AudioTranscriptionHandler(new FakeSpeechToText()));
         bot = new Bot(gateway, handlers, new OwnerOnlyPolicy(settings.allowedNumbers()), settings);
+    }
+
+    /** Mesmo bot do setUp, mas com voz: usado nos testes da resposta falada. */
+    private Bot talkingBot(TextToSpeech voice) {
+        return new Bot(gateway, handlers, new OwnerOnlyPolicy(settings.allowedNumbers()),
+                settings, voice);
     }
 
     private static IncomingMessage text(String id, String number, String body, boolean fromMe) {
@@ -142,5 +177,46 @@ class BotTest {
 
         assertEquals(1, gateway.sent.size());
         assertTrue(gateway.sent.get(0)[1].contains("Não consegui ler esse áudio"));
+    }
+
+    @Test
+    void alsoAnswersWithAudioWhenThereIsAVoice() {
+        List<String> spoken = new ArrayList<>();
+
+        talkingBot(new FakeVoice(false, spoken)).onMessage(text("10", SELF, "/eco bom dia", true));
+
+        assertEquals(1, gateway.sent.size(), "a resposta escrita continua indo");
+        assertEquals(1, gateway.audios.size(), "e o áudio vai junto");
+        // O áudio fala a resposta sem o prefixo decorativo, que é marca visual.
+        assertEquals("bom dia", spoken.get(0));
+        assertEquals("🤖 bom dia", gateway.sent.get(0)[1]);
+    }
+
+    @Test
+    void speaksTheTranscriptionBack() {
+        List<String> spoken = new ArrayList<>();
+        AudioAttachment audio = new AudioAttachment(new byte[] {1, 2, 3}, "audio/ogg");
+
+        talkingBot(new FakeVoice(false, spoken)).onMessage(voice("11", SELF, true, audio));
+
+        assertEquals("Você disse: quero minha segunda via da Equatorial", spoken.get(0));
+        assertEquals(1, gateway.audios.size());
+    }
+
+    @Test
+    void doesNotAnswerWithAudioWhenThereIsNoVoice() {
+        bot.onMessage(text("12", SELF, "/ping", true));
+
+        assertEquals(1, gateway.sent.size());
+        assertTrue(gateway.audios.isEmpty());
+    }
+
+    @Test
+    void stillAnswersInWritingWhenTheVoiceFails() {
+        talkingBot(new FakeVoice(true, new ArrayList<>()))
+                .onMessage(text("13", SELF, "/ping", true));
+
+        assertEquals(1, gateway.sent.size(), "falha na voz não pode derrubar a resposta escrita");
+        assertTrue(gateway.audios.isEmpty());
     }
 }

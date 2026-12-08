@@ -15,4 +15,13 @@ public interface MessagingGateway {
      * @throws MessagingException se o envio falhar
      */
     void sendText(String toNumber, String text);
+
+    /**
+     * Envia um arquivo de áudio.
+     *
+     * @param toNumber número de destino (55 + DDD + número, só dígitos)
+     * @param audio    áudio já pronto para enviar
+     * @throws MessagingException se o envio falhar
+     */
+    void sendAudio(String toNumber, AudioAttachment audio);
 }

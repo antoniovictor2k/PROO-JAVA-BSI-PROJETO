@@ -3,9 +3,11 @@ package br.com.assistant.bot;
 import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.AccessPolicy;
 import br.com.assistant.config.AppConfig.BotSettings;
+import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.IncomingMessage;
 import br.com.assistant.messaging.MessageListener;
 import br.com.assistant.messaging.MessagingGateway;
+import br.com.assistant.speech.TextToSpeech;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,7 +16,8 @@ import java.util.List;
 /**
  * Núcleo do bot: recebe mensagens e repassa à cadeia de handlers.
  *
- * Fluxo: duplicada? -> tem permissão? -> primeiro handler que aceita trata -> responde.
+ * Fluxo: duplicada? -> tem permissão? -> primeiro handler que aceita trata -> responde
+ * por texto e, quando há voz configurada, também por áudio.
  * Os handlers são percorridos em ordem (Chain of Responsibility).
  */
 public class Bot implements MessageListener {
@@ -25,14 +28,24 @@ public class Bot implements MessageListener {
     private final List<MessageHandler> handlers;
     private final AccessPolicy accessPolicy;
     private final BotSettings settings;
+    /** Voz que repete a resposta em áudio. Null quando a síntese está desligada. */
+    private final TextToSpeech voice;
     private final RecentMessageIds processedIds = new RecentMessageIds(500);
 
+    /** Bot que responde só por texto. */
     public Bot(MessagingGateway gateway, List<MessageHandler> handlers,
                AccessPolicy accessPolicy, BotSettings settings) {
+        this(gateway, handlers, accessPolicy, settings, null);
+    }
+
+    /** @param voice voz da resposta falada; null responde só por texto */
+    public Bot(MessagingGateway gateway, List<MessageHandler> handlers,
+               AccessPolicy accessPolicy, BotSettings settings, TextToSpeech voice) {
         this.gateway = gateway;
         this.handlers = List.copyOf(handlers);
         this.accessPolicy = accessPolicy;
         this.settings = settings;
+        this.voice = voice;
     }
 
     @Override
@@ -54,7 +67,28 @@ public class Bot implements MessageListener {
         if (reply == null || reply.isEmpty()) {
             return;
         }
-        gateway.sendText(replyTarget(message), format(reply));
+        String target = replyTarget(message);
+        gateway.sendText(target, format(reply));
+        speak(target, reply);
+    }
+
+    /**
+     * Repete a resposta em áudio, quando há voz configurada.
+     *
+     * Fala o texto sem o prefixo decorativo, que é marca visual e não se lê em voz alta.
+     * Se a síntese ou o envio falharem, a resposta escrita já foi entregue: anota o motivo
+     * e segue, em vez de transformar um extra em erro para quem mandou a mensagem.
+     */
+    private void speak(String target, String reply) {
+        if (voice == null) {
+            return;
+        }
+        try {
+            AudioAttachment audio = voice.synthesize(reply);
+            gateway.sendAudio(target, audio);
+        } catch (RuntimeException e) {
+            log.warn("Não consegui responder em áudio pela voz {}: {}", voice.name(), e.getMessage());
+        }
     }
 
     private MessageHandler pickHandler(IncomingMessage message) {

@@ -7,6 +7,7 @@ import br.com.assistant.messaging.AudioConverter;
 import br.com.assistant.messaging.MessageListener;
 import br.com.assistant.messaging.MessagingException;
 import br.com.assistant.messaging.MessagingGateway;
+import br.com.assistant.messaging.OggOpusWriter;
 import org.openqa.selenium.NoSuchSessionException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebDriverException;
@@ -46,6 +47,8 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
     private static final int STABLE_READS_REQUIRED = 5;
     private static final Duration AUDIO_DOWNLOAD_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration AUDIO_CONVERT_TIMEOUT = Duration.ofSeconds(60);
+    /** Taxa do Opus gerado: 32 kbit/s deixa a voz limpa e o arquivo pequeno. */
+    private static final int OPUS_BITRATE = 32_000;
 
     private final Browser browser;
     private final Path sessionDir;
@@ -139,6 +142,85 @@ public class SeleniumWhatsAppClient implements MessagingGateway, AudioConverter 
             if (!selfNumber.equals(openChatNumber)) {
                 openSelfChat(); // volta a observar a conversa com você mesmo
             }
+        }
+    }
+
+    @Override
+    public void sendAudio(String toNumber, AudioAttachment audio) {
+        if (page == null) {
+            throw new MessagingException("WhatsApp Web ainda não foi aberto");
+        }
+        Path file = null;
+        try {
+            file = writeToDisk(playable(audio));
+            if (!toNumber.equals(openChatNumber)) {
+                openChat(toNumber);
+            }
+            Set<String> created = page.sendAudioFile(file);
+            // Na conversa com você mesmo, o áudio do bot voltaria como "mensagem de voz nova"
+            // e seria transcrito e respondido, em loop. Marcar como visto corta isso na raiz.
+            seenIds.addAll(created);
+            saveSeenIds();
+            log.info("Áudio enviado para {} ({} bytes, {})", toNumber, audio.data().length, audio.baseMimeType());
+        } catch (WebDriverException e) {
+            log.error("Falha ao enviar áudio para {}: {}", toNumber, firstLine(e.getMessage()));
+            throw new MessagingException("Falha ao enviar áudio para " + toNumber, e);
+        } finally {
+            deleteQuietly(file);
+            if (!selfNumber.equals(openChatNumber)) {
+                openSelfChat();
+            }
+        }
+    }
+
+    /**
+     * Garante um formato que o WhatsApp toca como áudio.
+     *
+     * WAV escolhido pelo item "Áudio" é descartado em silêncio. Então o WAV é codificado em
+     * Opus pelo próprio navegador (WebCodecs) e embalado em OGG, o formato das mensagens de voz.
+     * Se o navegador não conseguir, segue o WAV mesmo, que vai como documento.
+     */
+    private AudioAttachment playable(AudioAttachment audio) {
+        String type = audio.baseMimeType();
+        if (!"audio/wav".equals(type) && !"audio/x-wav".equals(type)) {
+            return audio;
+        }
+        try {
+            List<byte[]> packets = page.encodeOpus(audio, OPUS_BITRATE, AUDIO_CONVERT_TIMEOUT);
+            byte[] ogg = OggOpusWriter.write(packets, 1);
+            log.debug("Áudio convertido para OGG/Opus: {} bytes (WAV) -> {} bytes", audio.data().length, ogg.length);
+            return new AudioAttachment(ogg, "audio/ogg; codecs=opus");
+        } catch (AudioConversionException | IllegalArgumentException e) {
+            log.warn("Não consegui converter o áudio para OGG ({}); vai como documento WAV", e.getMessage());
+            return audio;
+        }
+    }
+
+    /**
+     * Grava o áudio num arquivo temporário: o campo de arquivo do WhatsApp Web recebe um
+     * caminho, como quando uma pessoa escolhe o arquivo na janela "Abrir".
+     */
+    private static Path writeToDisk(AudioAttachment audio) {
+        try {
+            Path folder = Files.createTempDirectory("assistant-envio-");
+            Path file = folder.resolve("resposta." + audio.fileExtension());
+            Files.write(file, audio.data());
+            return file;
+        } catch (IOException e) {
+            throw new MessagingException("Falha ao preparar o arquivo de áudio", e);
+        }
+    }
+
+    /** Apaga o temporário e a pasta dele; sobra em disco não justifica derrubar o envio. */
+    private static void deleteQuietly(Path file) {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(file.getParent());
+        } catch (IOException e) {
+            log.debug("Não consegui apagar o arquivo temporário {}", file);
         }
     }
 

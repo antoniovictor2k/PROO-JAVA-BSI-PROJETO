@@ -11,9 +11,15 @@ import br.com.assistant.bot.handler.MessageHandler;
 import br.com.assistant.bot.policy.OwnerOnlyPolicy;
 import br.com.assistant.config.AppConfig;
 import br.com.assistant.config.AppConfig.TranscriptionSettings;
+import br.com.assistant.config.AppConfig.VoiceSettings;
 import br.com.assistant.config.PhoneNumbers;
 import br.com.assistant.messaging.AudioConverter;
 import br.com.assistant.messaging.selenium.SeleniumWhatsAppClient;
+import br.com.assistant.speech.AzureTextToSpeech;
+import br.com.assistant.speech.FallbackTextToSpeech;
+import br.com.assistant.speech.ShortenedTextToSpeech;
+import br.com.assistant.speech.SystemTextToSpeech;
+import br.com.assistant.speech.TextToSpeech;
 import br.com.assistant.transcription.FallbackSpeechToText;
 import br.com.assistant.transcription.NormalizingSpeechToText;
 import br.com.assistant.transcription.NvidiaSpeechToText;
@@ -60,7 +66,8 @@ public final class App {
                 new CommandHandler(commands, config.bot().commandPrefix()),
                 new AudioTranscriptionHandler(speechToText));
 
-        Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot());
+        TextToSpeech voice = buildTextToSpeech(config.voice());
+        Bot bot = new Bot(whatsapp, handlers, new OwnerOnlyPolicy(allowed), config.bot(), voice);
 
         // Abre o WhatsApp Web e fica lendo mensagens até o programa ser encerrado
         whatsapp.run(bot);
@@ -81,6 +88,38 @@ public final class App {
     /** Envolve o provedor para que erros temporários do servidor não derrubem a transcrição. */
     private static SpeechToText withRetry(SpeechToText provider) {
         return new RetryingSpeechToText(provider, TRANSCRIPTION_ATTEMPTS, TRANSCRIPTION_RETRY_DELAY);
+    }
+
+    /**
+     * Monta a voz da resposta falada, ou devolve null quando o bot deve responder só por
+     * escrito.
+     *
+     * Ordem: o Azure primeiro, com a voz do Antonio, a mais natural; e a voz do sistema
+     * operacional como reserva, que funciona sem internet e sem chave. A NVIDIA fica só na
+     * transcrição.
+     */
+    private static TextToSpeech buildTextToSpeech(VoiceSettings v) {
+        if (!v.enabled()) {
+            log.info("Resposta falada desligada (voice.enabled=false).");
+            return null;
+        }
+
+        List<TextToSpeech> voices = new ArrayList<>();
+        if (v.azureEnabled()) {
+            voices.add(new AzureTextToSpeech(v.azureKey(), v.azureRegion(), v.azureVoice()));
+        }
+        if (SystemTextToSpeech.isSupported()) {
+            voices.add(new SystemTextToSpeech(v.systemVoice()));
+        }
+        if (voices.isEmpty()) {
+            log.warn("Resposta falada indisponível: sem chave do Azure e sem voz de sistema.");
+            return null;
+        }
+
+        String names = voices.stream().map(TextToSpeech::name).reduce((a, b) -> a + " + " + b).orElse("");
+        log.info("Resposta falada ativa: {}", names);
+        TextToSpeech chosen = voices.size() == 1 ? voices.get(0) : new FallbackTextToSpeech(voices);
+        return new ShortenedTextToSpeech(chosen, v.maxChars());
     }
 
     private static SpeechToText buildSpeechToText(TranscriptionSettings t, AudioConverter converter) {

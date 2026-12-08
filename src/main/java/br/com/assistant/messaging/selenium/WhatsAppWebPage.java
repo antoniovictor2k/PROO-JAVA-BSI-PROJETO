@@ -5,21 +5,28 @@ import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.Keys;
 import org.openqa.selenium.NoSuchElementException;
 import org.openqa.selenium.OutputType;
+import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebDriverException;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.interactions.Actions;
 import org.openqa.selenium.support.ui.WebDriverWait;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import br.com.assistant.messaging.AudioAttachment;
 import br.com.assistant.messaging.AudioConversionException;
 import br.com.assistant.messaging.AudioConverter;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Representa a página do WhatsApp Web (padrão Page Object).
@@ -27,6 +34,8 @@ import java.util.Optional;
  * só esta classe precisa de ajuste.
  */
 class WhatsAppWebPage {
+
+    private static final Logger log = LoggerFactory.getLogger(WhatsAppWebPage.class);
 
     static final String DEFAULT_URL = "https://web.whatsapp.com";
 
@@ -42,6 +51,218 @@ class WhatsAppWebPage {
             By.cssSelector("#main div[contenteditable='true'][data-tab]"));
 
     private static final Duration CHAT_TIMEOUT = Duration.ofSeconds(60);
+
+    /**
+     * Botão de anexo do rodapé. O rótulo segue o idioma do WhatsApp, então os dois idiomas
+     * são procurados; os seletores com ícone são de versões anteriores do site.
+     */
+    private static final List<By> ATTACH_BUTTON_SELECTORS = List.of(
+            By.cssSelector("#main button[aria-label='Attach']"),
+            By.cssSelector("#main button[aria-label='Anexar']"),
+            By.cssSelector("button[aria-label='Attach'][aria-haspopup='menu']"),
+            By.cssSelector("button[aria-label='Anexar'][aria-haspopup='menu']"),
+            By.cssSelector("footer span[data-icon='plus-rounded']"),
+            By.cssSelector("footer span[data-icon='attach-menu-plus']"),
+            By.cssSelector("footer span[data-icon='clip']"));
+
+    /**
+     * Itens do menu de anexo para um áudio que o WhatsApp toca, em ordem de preferência e já
+     * sem acento: "Áudio" manda com player; "Documento" é a reserva, que aceita qualquer arquivo.
+     */
+    static final List<String> AUDIO_MENU_LABELS = List.of("audio", "document", "documento");
+
+    /** Itens do menu para um arquivo que o WhatsApp não aceita como áudio (WAV, por exemplo). */
+    static final List<String> DOCUMENT_MENU_LABELS = List.of("document", "documento");
+
+    /**
+     * Formatos que o WhatsApp aceita pelo item "Áudio". WAV fica de fora: escolhido por esse
+     * item, ele é descartado em silêncio, sem pré-visualização nem mensagem de erro.
+     */
+    private static final List<String> PLAYABLE_EXTENSIONS = List.of("ogg", "opus", "mp3", "m4a", "aac", "amr");
+
+    /** Campo de arquivo capturado pelo gancho de {@link #CAPTURE_FILE_INPUT_SCRIPT}. */
+    private static final By CAPTURED_FILE_INPUT = By.cssSelector("input[type='file'][data-bot-file]");
+
+    /** Botão que confirma o envio depois que o arquivo aparece na pré-visualização. */
+    private static final List<By> SEND_FILE_SELECTORS = List.of(
+            By.cssSelector("span[data-icon='send']"),
+            By.cssSelector("span[data-icon='wds-ic-send-filled']"),
+            By.cssSelector("div[role='button'][aria-label='Enviar']"),
+            By.cssSelector("button[aria-label='Enviar']"),
+            By.cssSelector("div[role='button'][aria-label='Send']"),
+            By.cssSelector("button[aria-label='Send']"),
+            // Formato atual da pré-visualização: o rótulo traz a contagem ("Send 1 selected").
+            By.cssSelector("[role='button'][aria-label^='Send ']"),
+            By.cssSelector("button[aria-label^='Send ']"),
+            By.cssSelector("[role='button'][aria-label^='Enviar ']"),
+            By.cssSelector("button[aria-label^='Enviar ']"),
+            By.cssSelector("span[data-icon*='send']"));
+
+    /** Quanto esperar o menu abrir e o WhatsApp pedir o arquivo. */
+    private static final Duration MENU_TIMEOUT = Duration.ofSeconds(8);
+
+    /** Quanto esperar a pré-visualização abrir depois de escolher o arquivo. */
+    private static final Duration PREVIEW_TIMEOUT = Duration.ofSeconds(15);
+
+    /** Quanto esperar o áudio aparecer na conversa depois do envio. */
+    private static final Duration UPLOAD_TIMEOUT = Duration.ofSeconds(45);
+
+    /**
+     * Gancho que impede a janela "Abrir arquivo" de abrir e guarda o campo que pediu por ela.
+     *
+     * O WhatsApp Web novo só cria o campo de arquivo no clique do item do menu de anexo e,
+     * em seguida, chama {@code click()} (ou {@code showPicker()}) nele para abrir a janela do
+     * sistema operacional, que o Selenium não controla. Com o gancho armado, essa chamada não
+     * abre janela nenhuma: o campo recebe a marca {@code data-bot-file} e fica na página para
+     * o Selenium entregar o caminho com {@code sendKeys}, como uma pessoa escolhendo o arquivo.
+     *
+     * <p>O gancho só age enquanto o bot está enviando ({@code __botCaptureFileInput}); fora
+     * disso, quem usa a mesma janela do navegador escolhe arquivos normalmente.
+     */
+    private static final String CAPTURE_FILE_INPUT_SCRIPT = """
+            if (!window.__botFileInputHooked) {
+              window.__botFileInputHooked = true;
+              const capture = (input) => {
+                document.querySelectorAll('input[data-bot-file]')
+                    .forEach((old) => old.removeAttribute('data-bot-file'));
+                input.setAttribute('data-bot-file', '1');
+                if (!input.isConnected) {
+                  input.style.display = 'none';
+                  document.body.appendChild(input);
+                }
+                window.__botCaptureFileInput = false;
+              };
+              const wrap = (method) => {
+                const original = HTMLInputElement.prototype[method];
+                if (!original) { return; }
+                HTMLInputElement.prototype[method] = function () {
+                  if (this.type === 'file' && window.__botCaptureFileInput) {
+                    capture(this);
+                    return;
+                  }
+                  return original.apply(this, arguments);
+                };
+              };
+              wrap('click');
+              wrap('showPicker');
+            }
+            document.querySelectorAll('input[data-bot-file]')
+                .forEach((old) => old.removeAttribute('data-bot-file'));
+            window.__botCaptureFileInput = arguments[0];
+            """;
+
+    /**
+     * Procura o item do menu de anexo pelo texto, na ordem de preferência recebida.
+     *
+     * Compara só elementos "folha" (sem filhos), sem acento e em minúsculas, ignorando os
+     * balões da conversa e a lista de conversas, para uma mensagem com o texto "Áudio" não ser
+     * confundida com o menu. Devolve o elemento, ou um texto com os itens visíveis encontrados.
+     */
+    private static final String FIND_MENU_ITEM_SCRIPT = """
+            const wanted = arguments[0];
+            const normalize = (text) => (text || '').normalize('NFD')
+                .replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase();
+            const visible = (el) => {
+              const box = el.getBoundingClientRect();
+              return box.width > 0 && box.height > 0;
+            };
+            const leaves = Array.from(document.querySelectorAll('span, div, li, button'))
+                .filter((el) => el.childElementCount === 0 && visible(el)
+                    && !el.closest('[data-id]') && !el.closest('#pane-side'));
+            for (const label of wanted) {
+              const found = leaves.find((el) => normalize(el.textContent) === label);
+              if (found) {
+                return found.closest('li, [role="menuitem"], [role="button"], button') || found;
+              }
+            }
+            const menu = document.querySelector('[role="menu"], [role="application"] ul');
+            const texts = menu
+                ? Array.from(menu.querySelectorAll('*'))
+                    .filter((el) => el.childElementCount === 0 && el.textContent.trim())
+                    .map((el) => el.textContent.trim())
+                : [];
+            return 'itens visíveis no menu: ' + (texts.length ? texts.join(' | ') : 'nenhum (menu não abriu)');
+            """;
+
+    /**
+     * Rótulos dos botões visíveis e textos de aviso na tela (como "tipo de arquivo não
+     * suportado"), para o log de erro mostrar o que o WhatsApp está exibindo.
+     */
+    private static final String VISIBLE_BUTTONS_SCRIPT = """
+            const visible = (el) => {
+              const box = el.getBoundingClientRect();
+              return box.width > 0 && box.height > 0;
+            };
+            const labels = new Set();
+            document.querySelectorAll('button[aria-label], [role="button"][aria-label]').forEach((el) => {
+              if (visible(el)) { labels.add(el.getAttribute('aria-label')); }
+            });
+            const alerts = new Set();
+            document.querySelectorAll('[role="alert"], [role="status"], [aria-live]').forEach((el) => {
+              const text = (el.innerText || '').trim();
+              if (text && visible(el)) { alerts.add(text.replace(/\\s+/g, ' ').slice(0, 120)); }
+            });
+            return Array.from(labels).slice(0, 40).join(' | ')
+                + (alerts.size ? ' || Avisos na tela: ' + Array.from(alerts).join(' | ') : '');
+            """;
+
+    /**
+     * Codifica um áudio em Opus pelo próprio navegador (API WebCodecs) e devolve os pacotes.
+     *
+     * Recebe o arquivo em Base64 e devolve um array de pacotes em Base64, ou "erro: motivo".
+     * O som é decodificado já a 48 kHz, a taxa nativa do Opus, e entregue ao codificador em
+     * blocos de 100 ms. Os pacotes saem soltos, sem contêiner: quem chama os embala em OGG.
+     */
+    private static final String ENCODE_OPUS_SCRIPT = """
+            const [base64, bitrate, done] = arguments;
+            (async () => {
+              if (typeof AudioEncoder === 'undefined') {
+                return done('erro: este navegador não tem a API WebCodecs (AudioEncoder)');
+              }
+              const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: bitrate };
+              const support = await AudioEncoder.isConfigSupported(config);
+              if (!support.supported) {
+                return done('erro: o navegador não codifica Opus');
+              }
+
+              const binary = atob(base64);
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
+              // O OfflineAudioContext decodifica já convertendo para a taxa dele: 48 kHz.
+              const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes.buffer);
+              const pcm = sound.getChannelData(0);
+
+              const packets = [];
+              let failure = null;
+              const encoder = new AudioEncoder({
+                output: (chunk) => {
+                  const data = new Uint8Array(chunk.byteLength);
+                  chunk.copyTo(data);
+                  let text = '';
+                  for (let i = 0; i < data.length; i++) { text += String.fromCharCode(data[i]); }
+                  packets.push(btoa(text));
+                },
+                error: (e) => { failure = e; },
+              });
+              encoder.configure(config);
+
+              const block = 4800; // 100 ms a 48 kHz
+              for (let start = 0; start < pcm.length; start += block) {
+                const piece = pcm.slice(start, Math.min(start + block, pcm.length));
+                const frame = new AudioData({
+                  format: 'f32', sampleRate: 48000, numberOfChannels: 1,
+                  numberOfFrames: piece.length, timestamp: Math.round(start / 48000 * 1e6), data: piece,
+                });
+                encoder.encode(frame);
+                frame.close();
+              }
+              await encoder.flush();
+              encoder.close();
+              if (failure) { return done('erro: o codificador falhou (' + failure.message + ')'); }
+              if (!packets.length) { return done('erro: o codificador não gerou nada'); }
+              done(packets);
+            })().catch((e) => done('erro: ' + e.message));
+            """;
 
     /**
      * Lê os balões da conversa aberta. Devolve pares [data-id, texto].
@@ -274,23 +495,30 @@ class WhatsAppWebPage {
               return btoa(bin);
             };
 
+            // Endereços que já falharam (blob revogado): não tenta de novo.
+            const failed = new Set();
+            const usable = (src) => src && src.startsWith('blob:') && !failed.has(src);
+
             const findSource = () => {
               const inBubble = bubble.querySelector('audio');
-              if (inBubble && inBubble.src && inBubble.src.startsWith('blob:')) {
+              if (inBubble && usable(inBubble.src)) {
                 return { src: inBubble.src, el: inBubble };
               }
               for (const a of document.querySelectorAll('audio')) {
-                if (!domAudiosBefore.has(a) && a.src && a.src.startsWith('blob:')) {
+                if (!domAudiosBefore.has(a) && usable(a.src)) {
                   return { src: a.src, el: a };
                 }
               }
+              // Só mídia criada depois do clique: as antigas (como o áudio que o próprio bot
+              // acabou de enviar) apontam para blobs já revogados.
               for (const el of (window.__assistantMedia || [])) {
-                if (el.src && el.src.startsWith('blob:')) { return { src: el.src, el: el }; }
+                if (!mediaBefore.has(el) && usable(el.src)) { return { src: el.src, el: el }; }
               }
               const blobs = window.__assistantBlobs || [];
               for (let i = blobs.length - 1; i >= blobsBefore; i--) {
                 const type = blobs[i].type || '';
-                if (!type || type.indexOf('audio') >= 0 || type.indexOf('octet-stream') >= 0) {
+                if (usable(blobs[i].url)
+                    && (!type || type.indexOf('audio') >= 0 || type.indexOf('octet-stream') >= 0)) {
                   return { src: blobs[i].url, el: null };
                 }
               }
@@ -299,7 +527,7 @@ class WhatsAppWebPage {
                 return { buffer: buffers[buffers.length - 1] };
               }
               const link = bubble.querySelector('a[href^="blob:"]');
-              if (link) { return { src: link.href, el: null }; }
+              if (link && usable(link.href)) { return { src: link.href, el: null }; }
               return null;
             };
 
@@ -326,7 +554,15 @@ class WhatsAppWebPage {
                     reader.onerror = () => done('erro: falha ao ler o blob');
                     reader.readAsDataURL(blob);
                   });
-                }).catch(err => done('erro: fetch do blob falhou (' + err.message + ')'));
+                }).catch(err => {
+                  // Blob revogado: marca e continua procurando até o tempo acabar.
+                  failed.add(found.src);
+                  if (Date.now() - start > timeoutMs) {
+                    done('erro: fetch do blob falhou (' + err.message + ')');
+                  } else {
+                    setTimeout(tick, 150);
+                  }
+                });
                 return;
               }
               if (Date.now() - start > timeoutMs) {
@@ -593,6 +829,34 @@ class WhatsAppWebPage {
     }
 
     /**
+     * Codifica o áudio em Opus pelo navegador e devolve os pacotes, prontos para virar OGG.
+     *
+     * @throws AudioConversionException se o navegador não conseguir codificar
+     */
+    List<byte[]> encodeOpus(AudioAttachment source, int bitrate, Duration timeout) {
+        driver.manage().timeouts().scriptTimeout(timeout);
+        String input = Base64.getEncoder().encodeToString(source.data());
+
+        Object result;
+        try {
+            result = ((JavascriptExecutor) driver).executeAsyncScript(ENCODE_OPUS_SCRIPT, input, bitrate);
+        } catch (WebDriverException e) {
+            throw new AudioConversionException("falha ao conversar com o navegador: " + e.getMessage(), e);
+        }
+        if (result instanceof String s) {
+            throw new AudioConversionException(s.startsWith("erro:") ? s.substring(5).strip() : s);
+        }
+        if (!(result instanceof List<?> encoded) || encoded.isEmpty()) {
+            throw new AudioConversionException("o navegador não devolveu nenhum pacote Opus");
+        }
+        List<byte[]> packets = new ArrayList<>(encoded.size());
+        for (Object packet : encoded) {
+            packets.add(Base64.getDecoder().decode(String.valueOf(packet)));
+        }
+        return packets;
+    }
+
+    /**
      * Converte o áudio para WAV 16 kHz mono usando a Web Audio API do navegador.
      *
      * @throws AudioConversionException se o navegador não conseguir decodificar o áudio
@@ -646,5 +910,173 @@ class WhatsAppWebPage {
             }
         }
         box.sendKeys(Keys.ENTER);
+    }
+
+    /**
+     * Envia um arquivo de áudio na conversa aberta, pelo menu de anexo, como uma pessoa faria.
+     *
+     * Passos: arma o gancho que segura a janela "Abrir arquivo", abre o menu de anexo, clica
+     * em "Áudio" (ou "Documento"), entrega o caminho ao campo capturado, confirma a
+     * pré-visualização e espera o balão novo aparecer na conversa.
+     *
+     * @return {@code data-id} dos balões que o envio criou, para quem lê a conversa não
+     *         tratar o próprio áudio do bot como mensagem nova
+     */
+    Set<String> sendAudioFile(Path file) {
+        Set<String> before = bubbleIds();
+        JavascriptExecutor js = (JavascriptExecutor) driver;
+        js.executeScript(CAPTURE_FILE_INPUT_SCRIPT, true);
+        try {
+            openAttachMenu();
+            clickMenuItem(menuLabelsFor(file));
+            WebElement input = waitForCapturedInput();
+            input.sendKeys(file.toAbsolutePath().toString());
+            log.info("Envio de áudio: arquivo entregue ao WhatsApp Web");
+            return confirmAndWait(before);
+        } catch (WebDriverException e) {
+            closeMenus();
+            throw e;
+        } finally {
+            js.executeScript(CAPTURE_FILE_INPUT_SCRIPT, false);
+        }
+    }
+
+    /** Item do menu que serve para o arquivo: "Áudio" para o que o WhatsApp toca, "Documento" para o resto. */
+    static List<String> menuLabelsFor(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        String extension = name.substring(name.lastIndexOf('.') + 1);
+        return PLAYABLE_EXTENSIONS.contains(extension) ? AUDIO_MENU_LABELS : DOCUMENT_MENU_LABELS;
+    }
+
+    private void openAttachMenu() {
+        WebElement button = firstDisplayed(ATTACH_BUTTON_SELECTORS)
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Botão de anexo não encontrado. Botões visíveis: " + visibleButtons()));
+        button.click();
+    }
+
+    private void clickMenuItem(List<String> labels) {
+        Object[] found = new Object[1];
+        try {
+            new WebDriverWait(driver, MENU_TIMEOUT).until(d -> {
+                found[0] = ((JavascriptExecutor) d).executeScript(FIND_MENU_ITEM_SCRIPT, labels);
+                return found[0] instanceof WebElement;
+            });
+        } catch (TimeoutException e) {
+            throw new TimeoutException("O menu de anexo não tem nenhum destes itens: " + labels
+                    + " (" + found[0] + ")", e);
+        }
+        WebElement item = (WebElement) found[0];
+        log.info("Envio de áudio: escolhendo \"{}\" no menu de anexo", item.getText().strip());
+        item.click();
+    }
+
+    private WebElement waitForCapturedInput() {
+        try {
+            return new WebDriverWait(driver, MENU_TIMEOUT)
+                    .until(d -> d.findElements(CAPTURED_FILE_INPUT).stream().findFirst().orElse(null));
+        } catch (TimeoutException e) {
+            throw new TimeoutException("Cliquei no item do menu, mas o WhatsApp Web não pediu o"
+                    + " arquivo. Botões visíveis: " + visibleButtons(), e);
+        }
+    }
+
+    /**
+     * Confirma o envio e devolve os balões criados.
+     *
+     * Espera o que vier primeiro: a pré-visualização (clica em enviar) ou o balão já na
+     * conversa (o WhatsApp mandou direto, sem pré-visualização). Se nada disso aparecer e
+     * nenhum seletor achar o botão, aperta Enter, que também envia na pré-visualização: o
+     * envio não fica refém do nome de um botão.
+     */
+    @SuppressWarnings("unchecked")
+    private Set<String> confirmAndWait(Set<String> before) {
+        Object outcome;
+        try {
+            outcome = new WebDriverWait(driver, PREVIEW_TIMEOUT).until(d -> {
+                Optional<WebElement> send = firstDisplayed(SEND_FILE_SELECTORS);
+                if (send.isPresent()) {
+                    return send.get();
+                }
+                Set<String> created = createdSince(before);
+                return created.isEmpty() ? null : created;
+            });
+        } catch (TimeoutException e) {
+            log.info("Envio de áudio: botão de enviar não reconhecido, apertando Enter."
+                    + " Botões visíveis: {}", visibleButtons());
+            new Actions(driver).sendKeys(Keys.ENTER).perform();
+            return waitForNewOutgoing(before);
+        }
+        if (outcome instanceof WebElement send) {
+            send.click();
+            return waitForNewOutgoing(before);
+        }
+        log.info("Envio de áudio: o WhatsApp enviou direto, sem pré-visualização");
+        return (Set<String>) outcome;
+    }
+
+    private Set<String> createdSince(Set<String> before) {
+        Set<String> created = new LinkedHashSet<>(bubbleIds());
+        created.removeAll(before);
+        return created;
+    }
+
+    /** Espera aparecer na conversa um balão enviado que não existia antes do envio. */
+    private Set<String> waitForNewOutgoing(Set<String> before) {
+        try {
+            return new WebDriverWait(driver, UPLOAD_TIMEOUT).until(d -> {
+                Set<String> created = createdSince(before);
+                return created.isEmpty() ? null : created;
+            });
+        } catch (TimeoutException e) {
+            throw new TimeoutException("O áudio não apareceu na conversa depois do envio."
+                    + " Botões visíveis: " + visibleButtons(), e);
+        }
+    }
+
+    /**
+     * {@code data-id} de todos os balões na tela agora, enviados ou recebidos.
+     *
+     * Não dá para filtrar só os enviados: o WhatsApp marca "enviada por mim" com a pontinha
+     * do balão ({@code tail-out}), que só aparece no primeiro balão de uma sequência. O áudio
+     * sai logo depois do texto do bot, fica sem pontinha e nunca seria reconhecido. Como a
+     * comparação é "antes e depois do envio", basta saber quais balões são novos.
+     */
+    private Set<String> bubbleIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        for (WebMessage message : readLastMessages(30)) {
+            ids.add(message.dataId());
+        }
+        return ids;
+    }
+
+    /** Fecha menu ou pré-visualização que tenham ficado abertos depois de uma falha. */
+    private void closeMenus() {
+        try {
+            new Actions(driver).sendKeys(Keys.ESCAPE).perform();
+        } catch (WebDriverException ignored) {
+            // A página já pode estar em outro estado; o próximo envio recomeça do zero.
+        }
+    }
+
+    private String visibleButtons() {
+        try {
+            Object labels = ((JavascriptExecutor) driver).executeScript(VISIBLE_BUTTONS_SCRIPT);
+            return labels == null || labels.toString().isBlank() ? "nenhum" : labels.toString();
+        } catch (WebDriverException e) {
+            return "não consegui listar";
+        }
+    }
+
+    /** Primeiro elemento visível entre os seletores, tentados em ordem. */
+    private Optional<WebElement> firstDisplayed(List<By> selectors) {
+        for (By selector : selectors) {
+            for (WebElement element : driver.findElements(selector)) {
+                if (element.isDisplayed()) {
+                    return Optional.of(element);
+                }
+            }
+        }
+        return Optional.empty();
     }
 }

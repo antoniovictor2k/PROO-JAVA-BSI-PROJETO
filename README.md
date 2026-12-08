@@ -10,7 +10,7 @@ fornecedores (Equatorial e outros) no lugar dele, devolvendo a resposta em texto
 - [x] **Parte 1** — Conexão com o WhatsApp (Selenium + WhatsApp Web) e bot de comandos
 - [x] **Parte 2** — Transcrição de áudio (NVIDIA principal; Vosk local como reserva)
 - [ ] Parte 3 — IA (respostas inteligentes)
-- [ ] Parte 4 — Áudio de saída (voz)
+- [x] **Parte 4** — Áudio de saída (Azure com a voz do Antonio; voz do sistema, Daniel, como reserva)
 - [ ] Parte 5 — Fornecedores (Equatorial + 2)
 - [ ] Parte 6 — OCR
 
@@ -76,6 +76,31 @@ Com as duas opções ativas, a NVIDIA é tentada primeiro e o Vosk local fica de
 nuvem falhar (sem crédito, fora do ar, sem internet), o bot cai sozinho para a transcrição
 local e continua funcionando.
 
+#### Resposta falada
+
+Vem ligada por padrão e também **não precisa de configuração**: sem chave, o bot usa a voz do
+próprio sistema operacional. Com a chave do Azure, ganha uma voz bem mais natural. A NVIDIA
+fica só na transcrição. A ordem de tentativa é:
+
+1. **Azure AI Speech** — as mesmas vozes "naturais" do *Ler em voz alta* do Edge, como o
+   **Antonio** (`pt-BR-AntonioNeural`, padrão). Já devolve o áudio em OGG/Opus, o formato das
+   mensagens de voz do WhatsApp. Para ativar, crie um recurso **Speech** no
+   [portal do Azure](https://portal.azure.com) no plano gratuito **F0** (500 mil caracteres por
+   mês) e copie a chave e a região da página *Keys and Endpoint* para `azure.speech-key` e
+   `azure.speech-region`. Outras vozes: `pt-BR-FranciscaNeural` e `pt-BR-ThalitaNeural`.
+2. **Voz do sistema** — no Windows, o **Daniel** (`Microsoft Daniel`, masculina brasileira), pela
+   API WinRT, que enxerga o catálogo de vozes novo do Windows; sem ela, cai no SAPI antigo, que
+   só tem a Maria. No macOS, o comando `say` com a voz Luciana. Funciona sem internet e sem
+   chave, mas soa robótica perto do Azure. Troque em `voice.system-name`.
+
+O *Ler em voz alta* do próprio Edge não é usado: ele roda num serviço interno da Microsoft
+feito só para o navegador, e acessá-lo de fora exige se passar pelo Edge. O Azure oferece as
+mesmas vozes pela porta da frente.
+
+Respostas longas viram áudios longos, que ninguém ouve até o fim. Por isso o texto falado é
+cortado em `voice.max-chars` caracteres (600 por padrão) e termina com um aviso de que o resto
+está escrito; a mensagem escrita vai sempre inteira. Para desligar a fala, `voice.enabled=false`.
+
 ### 2. Rodar
 
 ```bash
@@ -113,6 +138,9 @@ O bot responde com o texto que ele entendeu, no formato:
 🤖 Você disse: quero minha segunda via da Equatorial
 ```
 
+Logo depois da mensagem escrita chega um **áudio** falando a mesma resposta. Vale para
+qualquer resposta do bot, inclusive a dos comandos. Para desligar, use `voice.enabled=false`.
+
 ## Arquitetura
 
 ```
@@ -132,6 +160,7 @@ src/main/java/br/com/assistant
 ├── messaging/                   # contratos independentes da forma de conexão
 │   ├── AudioAttachment              # bytes + mime do áudio recebido
 │   ├── AudioConverter               # contrato: converter para WAV 16 kHz mono
+│   ├── OggOpusWriter                # embala pacotes Opus em OGG, o formato de voz do WhatsApp
 │   └── selenium/                    # WhatsApp Web via Selenium
 │       ├── SeleniumWhatsAppClient       # fluxo: login, leitura, envio e download de áudio
 │       ├── WhatsAppWebPage              # seletores e ações da página (Page Object)
@@ -147,6 +176,12 @@ src/main/java/br/com/assistant
 ├── text/                         # tratamento do texto reconhecido
 │   ├── SpokenNumbers                 # número por extenso vira algarismo
 │   └── Cpf                           # valida e formata CPF
+├── speech/                       # síntese de voz (resposta falada)
+│   ├── TextToSpeech                   # contrato (Strategy)
+│   ├── AzureTextToSpeech              # principal (voz do Antonio, Azure AI Speech)
+│   ├── SystemTextToSpeech             # reserva: Daniel (WinRT) no Windows, `say` no macOS
+│   ├── ShortenedTextToSpeech          # corta texto longo antes de virar áudio
+│   └── FallbackTextToSpeech           # encadeia as vozes
 └── transcription/               # transcrição de áudio
     ├── SpeechToText                  # contrato (Strategy)
     ├── NvidiaSpeechToText            # principal (Parakeet, build.nvidia.com)
@@ -173,6 +208,9 @@ src/main/java/br/com/assistant
 | Decorator | `RetryingSpeechToText` | Repetir a chamada em falhas temporárias sem alterar os provedores |
 | Decorator | `NormalizingSpeechToText` | Padronizar os números do texto sem alterar os provedores |
 | Adapter | `AudioConverter`, implementado pelo `SeleniumWhatsAppClient` | Converter OGG/Opus em WAV usando o navegador, sem biblioteca extra |
+| Strategy | `TextToSpeech` (Azure, sistema) | Trocar a voz da resposta sem mexer no `Bot` |
+| Chain of Responsibility | `FallbackTextToSpeech` | Se a voz da nuvem falhar, a do sistema assume |
+| Decorator | `ShortenedTextToSpeech` | Limitar o tamanho do áudio sem alterar as vozes |
 | Specification | `Cpf.isValid` usado por `VoskNumberSearch` | A regra do dígito verificador escolhe entre as hipóteses do reconhecedor |
 
 ## Convenções
@@ -204,5 +242,31 @@ src/main/java/br/com/assistant
   com a primeira em que os dígitos verificadores fecham a conta (`VoskNumberSearch`). A hipótese
   certa costuma estar na lista; ela só não é a mais bem pontuada. Nas frases sem número a segunda
   passada não acontece, então nada fica mais lento.
+- **Resposta falada:** o bot envia a resposta escrita e, em seguida, a mesma resposta em
+  áudio, pela primeira voz que funcionar na ordem Azure → NVIDIA → sistema.
+- **Como o áudio chega à conversa:** pelo menu de anexo, como uma pessoa faria, escolhendo
+  "Áudio" (ou "Documento", se não houver). O WhatsApp Web novo cria o campo de arquivo só nesse
+  clique e logo pede a janela "Abrir arquivo" do sistema, que o Selenium não controla. Por
+  isso, antes do clique, o bot arma um gancho em `HTMLInputElement.click`: em vez de abrir a
+  janela, o campo é marcado e recebe o caminho por `sendKeys`, com evento verdadeiro. Colar ou
+  soltar o arquivo com eventos montados em JavaScript não serve, porque o WhatsApp ignora
+  eventos que não vêm de uma pessoa (`isTrusted=false`). O gancho só age durante o envio.
+- **Formato do áudio:** o WhatsApp só aceita pelo item "Áudio" formatos como OGG/Opus, MP3 e
+  M4A. **WAV é descartado em silêncio**, sem pré-visualização nem aviso. O Azure já devolve OGG
+  pronto. A voz do sistema só gera WAV, então o próprio Chrome o codifica em Opus pela API
+  **WebCodecs** (`AudioEncoder`, a 32 kbit/s) e devolve os pacotes soltos; o `OggOpusWriter`
+  monta o arquivo OGG em Java puro (páginas com CRC, RFC 3533, e cabeçalhos
+  `OpusHead`/`OpusTags`, RFC 7845). Sem biblioteca nova, e o arquivo fica com cerca de 11% do
+  tamanho do WAV. Se o navegador não conseguir codificar, o WAV vai como "Documento".
+- **Botão de enviar e balão novo:** na pré-visualização, o botão se chama `Send 1 selected`
+  (com a contagem), e o bot o reconhece pelo começo do rótulo. Para confirmar o envio, o bot
+  compara os balões antes e depois, sem olhar quem enviou: o WhatsApp marca "enviada por mim"
+  com a pontinha do balão (`tail-out`), que só aparece no primeiro de uma sequência, e o
+  áudio sai logo depois do texto do bot.
+- **O bot não responde ao próprio áudio:** na conversa com você mesmo, o áudio enviado voltaria
+  como "mensagem de voz nova" e seria transcrito e respondido em loop. O envio devolve o
+  `data-id` do balão criado, que é marcado como já visto.
+- **Resposta falada nunca derruba a escrita:** se a síntese ou o envio do áudio falharem, o
+  motivo vai para o log e o texto, que já foi enviado, continua valendo.
 - Para ver mais detalhes no terminal, troque o nível de log para `debug` em
   `src/main/resources/simplelogger.properties`.

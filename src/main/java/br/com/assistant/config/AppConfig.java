@@ -1,5 +1,6 @@
 package br.com.assistant.config;
 
+import br.com.assistant.speech.AzureTextToSpeech;
 import br.com.assistant.transcription.NvidiaSpeechToText;
 
 import java.io.IOException;
@@ -24,7 +25,26 @@ import java.util.stream.Collectors;
  * @param transcription chaves e opções dos provedores de transcrição (NVIDIA e Vosk)
  */
 public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
-                        boolean headless, boolean debugDom, TranscriptionSettings transcription) {
+                        boolean headless, boolean debugDom, TranscriptionSettings transcription,
+                        VoiceSettings voice) {
+
+    /**
+     * Configuração da resposta falada.
+     *
+     * @param enabled        se o bot repete a resposta em áudio
+     * @param azureKey       chave do Azure AI Speech; vazia deixa o Azure de fora
+     * @param azureRegion    região do recurso no Azure (ex.: brazilsouth)
+     * @param azureVoice     voz neural do Azure (ex.: pt-BR-AntonioNeural)
+     * @param systemVoice    voz do sistema operacional; vazio usa a masculina brasileira padrão
+     * @param maxChars       tamanho máximo do texto falado, para não gerar áudio quilométrico
+     */
+    public record VoiceSettings(boolean enabled, String azureKey, String azureRegion, String azureVoice,
+                                String systemVoice, int maxChars) {
+
+        public boolean azureEnabled() {
+            return azureKey != null && !azureKey.isBlank();
+        }
+    }
 
     /** Regras de funcionamento do bot. */
     public record BotSettings(String commandPrefix, String replyPrefix,
@@ -104,7 +124,15 @@ public record AppConfig(Path sessionDir, Browser browser, BotSettings bot,
                 Path.of(props.getProperty("vosk.model-dir", "models/vosk-pt").trim()),
                 props.getProperty("vosk.model-url", DEFAULT_VOSK_MODEL_URL).trim());
 
-        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription);
+        VoiceSettings voice = new VoiceSettings(
+                Boolean.parseBoolean(props.getProperty("voice.enabled", "true").trim()),
+                props.getProperty("azure.speech-key", "").trim(),
+                props.getProperty("azure.speech-region", AzureTextToSpeech.DEFAULT_REGION).trim(),
+                props.getProperty("voice.azure-voice", AzureTextToSpeech.DEFAULT_VOICE).trim(),
+                props.getProperty("voice.system-name", "").trim(),
+                (int) parseLong(props.getProperty("voice.max-chars", "600")));
+
+        return new AppConfig(sessionDir, browser, bot, headless, debugDom, transcription, voice);
     }
 
     private static String required(Properties props, String key) {
