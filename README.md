@@ -17,113 +17,90 @@
 
 ---
 
-## 1. VISÃO GERAL
+## 1. Visão Geral e Problema Resolvido
 
-### Descrição do Sistema
-O **Tonhão** é um assistente virtual, desenvolvido em Java com orientação a objetos, que conversa com o cliente de forma humanizada, por **texto ou por áudio**, e resolve no lugar dele pedidos junto a empresas de serviços essenciais, principalmente **energia e água**: segunda via da conta e consulta de débitos.
+### O Problema
+Os canais digitais de atendimento das concessionárias de energia, água e telefonia foram projetados para usuários sem barreiras visuais ou de leitura: menus numerados extensos, botões interativos, links externos e mensagens que exigem respostas exatas. Para **pessoas com deficiência visual**, **pessoas com baixa escolaridade ou dificuldade de leitura** e **idosos**, solicitar uma segunda via de fatura torna-se uma barreira que gera dependência de terceiros, atrasos e multas.
 
-O cliente fala com o Tonhão pelo **Telegram**, como falaria com uma pessoa. O Tonhão entende o pedido com **inteligência artificial (NVIDIA)**, conversa sozinho com o **chatbot da empresa pelo WhatsApp** (ou com a API de serviços dela), atravessa menus, botões e perguntas, e devolve ao cliente o resultado em **texto formatado e em voz natural (Azure)**.
+### A Solução: Assistente Tonhão
+O **Tonhão** atua como um **intermediário acessível**. O cliente conversa com o assistente pelo **Telegram** (ou diretamente pelo **WhatsApp**) usando linguagem natural, por **texto ou áudio**, mesmo com erros de pronúncia ou escrita (ex.: *"segunda vida da equatorio"* → segunda via da Equatorial).
 
-### Problema a ser Resolvido
-Os canais de atendimento das concessionárias foram pensados para quem enxerga bem e lê com facilidade: menus numerados longos, botões, links, códigos de barras e mensagens que exigem respostas exatas. Para **pessoas com deficiência visual**, **pessoas com pouca familiaridade com a leitura** e muitos idosos, uma tarefa simples, como conseguir a segunda via da conta de luz, vira uma barreira. Elas dependem de terceiros, perdem prazos e pagam multas.
-
-O Tonhão funciona como um **intermediário acessível**. O cliente pede do jeito que sabe, inclusive por áudio e com palavras erradas ou mal pronunciadas, e recebe a resposta falada. Toda a navegação pelo atendimento automático da empresa fica com o assistente. É uma ferramenta de **inclusão digital** para serviços dos quais ninguém pode ficar sem.
-
----
-
-## 2. OBJETIVOS
-
-### Objetivo Geral
-Desenvolver uma aplicação orientada a objetos que permita a pessoas com deficiência visual ou com dificuldade de leitura solicitar, por texto ou por voz, serviços de empresas de energia e água. O assistente conversa automaticamente com o atendimento da empresa e devolve o resultado em linguagem simples, escrita e falada.
-
-### Objetivos Específicos
-* **Canal acessível com o cliente:** receber mensagens de texto e de áudio pelo Telegram, com respostas curtas, formatadas e sempre acompanhadas de áudio.
-* **Entendimento da fala:** transcrever áudios (NVIDIA, com reserva local Vosk) e interpretar o pedido com IA, tolerando erros de fala e de escrita ("equatorio" → Equatorial).
-* **Conversa guiada por roteiro:** conduzir o atendimento como uma máquina de estados (pedido, confirmação, CPF, dados extras), com saudação conforme o horário e frases humanizadas.
-* **Atendimento automático com a empresa:** conversar com o chatbot da empresa pelo WhatsApp: escolher opções de menus e botões, informar dados, reconhecer o fim do atendimento e aprender com os erros.
-* **Resposta falada:** sintetizar voz natural (Azure), com cache das falas fixas para responder rápido.
-* **Privacidade:** nunca enviar o CPF à IA (ela vê só marcadores como `{CPF}`) e manter chaves e dados pessoais fora do repositório.
-* **Aplicação dos princípios de POO:** encapsulamento, abstração, polimorfismo (interfaces e estratégias), composição, agregação e herança, além de padrões de projeto (Strategy, Chain of Responsibility, Decorator, Adapter, Observer, State).
+A partir daí, o Tonhão:
+1. **Transcreve e interpreta** o pedido com IA (NVIDIA), tolerando ruídos de fala e contando com fallback totalmente offline (Vosk + palavras-chave).
+2. **Conduz uma conversa guiada** por máquina de estados, confirmando o pedido e solicitando o CPF apenas quando necessário.
+3. **Interage de forma autônoma** com o robô de atendimento da concessionária no WhatsApp Web (via Selenium), navegando em menus numerados, clicando em botões, preenchendo dados e extraindo valor, vencimento, código de barras ou protocolo.
+4. **Devolve o resultado em texto formatado e em áudio natural** (Azure AI Speech, com cache em disco e fallback para a voz nativa do sistema operacional).
 
 ---
 
-## 3. ATORES
+## 2. Funcionalidades Implementadas
 
-| Ator | Tipo | Descrição e Responsabilidades |
-| :--- | :--- | :--- |
-| **Cliente** | Usuário humano | Pessoa com deficiência visual ou dificuldade de leitura. Faz pedidos por texto ou áudio no Telegram, confirma o pedido, informa o CPF e recebe o resultado em texto e voz. |
-| **Chatbot da empresa / API de serviços** | Sistema externo | Atendimento automático da concessionária (ex.: Clara, da Equatorial, pelo WhatsApp; futuramente CAEMA e outras empresas de água e energia). Responde com menus, botões e os dados da conta. |
-| **IA da NVIDIA** | Sistema externo | Transcreve os áudios do cliente, interpreta a intenção do pedido e decide o que responder ao chatbot da empresa. |
-| **Azure Speech** | Sistema externo | Converte as respostas em áudio com voz natural em português (voz do Antonio). |
-| **Telegram** | Sistema externo | Canal de conversa com o cliente (Bot API). |
-| **WhatsApp** | Sistema externo | Canal de conversa com o chatbot da empresa (WhatsApp Web, automatizado com Selenium). |
-
----
-
-## 4. ÉPICOS E HISTÓRIAS DE USUÁRIO
-
-### Descrição dos Épicos
-1. **Épico 1: Atendimento Acessível ao Cliente.** Receber o cliente por texto ou áudio, conduzir a conversa e responder de forma humanizada, escrita e falada.
-2. **Épico 2: Entendimento por Inteligência Artificial.** Transcrever áudios e entender o pedido mesmo com erros de fala ou escrita.
-3. **Épico 3: Atendimento Automático com a Empresa.** Conversar sozinho com o chatbot da empresa até obter o resultado.
-4. **Épico 4: Voz e Experiência.** Gerar áudio natural, rápido e sem repetições.
-5. **Épico 5: Segurança e Privacidade.** Proteger os dados do cliente e controlar quem usa o assistente.
-
-### Funcionalidades dos Épicos
-
-#### Épico 1: Atendimento Acessível ao Cliente
-* **F1.1:** Receber mensagens de texto e de áudio pelo Telegram.
-* **F1.2:** Saudar conforme o horário (bom dia, boa tarde, boa noite) e se apresentar.
-* **F1.3:** Montar o pedido (serviço e empresa), pedir confirmação e solicitar o CPF.
-* **F1.4:** Lembrar o CPF durante a conversa e permitir pedidos para outro titular.
-* **F1.5:** Enviar avisos de andamento ("tô falando com a Equatorial") enquanto o pedido é atendido.
-* **F1.6:** Entregar o resultado formatado (valor, vencimento, código ou "nenhuma conta em aberto" e protocolo).
-
-#### Épico 2: Entendimento por Inteligência Artificial
-* **F2.1:** Transcrever áudios (NVIDIA, com Vosk local como reserva).
-* **F2.2:** Reconhecer a intenção (segunda via, débitos, confirmar, cancelar, informar dados), com reserva por palavras-chave.
-* **F2.3:** Corrigir nomes de empresas falados ou escritos errado.
-
-#### Épico 3: Atendimento Automático com a Empresa
-* **F3.1:** Iniciar ou continuar o atendimento no WhatsApp da empresa.
-* **F3.2:** Escolher a opção certa de menus numerados e tocar em botões de resposta (nunca em links externos).
-* **F3.3:** Informar o CPF e pedir ao cliente dados extras quando a empresa exigir.
-* **F3.4:** Reconhecer o fim do atendimento, responder pesquisas de satisfação e começar um novo atendimento.
-* **F3.5:** Guardar o que aprendeu com a empresa para as próximas conversas.
-
-#### Épico 4: Voz e Experiência
-* **F4.1:** Sintetizar as respostas com voz natural (Azure), com reserva na voz do sistema.
-* **F4.2:** Manter as falas fixas já prontas em cache, para responder sem atraso.
-* **F4.3:** Evitar responder às próprias mensagens e áudios.
-
-#### Épico 5: Segurança e Privacidade
-* **F5.1:** Substituir o CPF por marcadores antes de qualquer envio à IA.
-* **F5.2:** Restringir o uso a conversas autorizadas.
-* **F5.3:** Manter chaves de API apenas no arquivo de configuração local.
-
-### Histórias de Usuário
-
-| ID | Épico | História de Usuário (Como / Quero / Para que) |
-| :--- | :--- | :--- |
-| **HU01** | Épico 1 | **Como** cliente com deficiência visual, **eu quero** pedir a segunda via da conta mandando um áudio, **para que** eu não precise ler nem digitar. |
-| **HU02** | Épico 1 | **Como** cliente, **eu quero** receber o valor e o vencimento da conta em áudio, **para que** eu entenda o resultado sem depender de leitura. |
-| **HU03** | Épico 1 | **Como** cliente, **eu quero** confirmar o pedido antes de ele ser feito, **para que** o assistente não peça algo errado em meu nome. |
-| **HU04** | Épico 1 | **Como** cliente, **eu quero** pedir a conta de outro titular (por exemplo, da minha mãe), **para que** eu possa ajudar outras pessoas da família. |
-| **HU05** | Épico 1 | **Como** cliente, **eu quero** ser avisado enquanto o assistente fala com a empresa, **para que** eu saiba que o pedido está andando. |
-| **HU06** | Épico 2 | **Como** cliente com pouca familiaridade com a leitura, **eu quero** falar do meu jeito, mesmo errando palavras, **para que** o assistente me entenda sem frases exatas. |
-| **HU07** | Épico 3 | **Como** cliente, **eu quero** que o assistente navegue sozinho pelos menus e botões do atendimento da empresa, **para que** eu não tenha que enfrentar menus longos e inacessíveis. |
-| **HU08** | Épico 3 | **Como** cliente, **eu quero** que o assistente me pergunte só quando a empresa precisar de um dado que ele não tem, **para que** a conversa seja curta. |
-| **HU09** | Épico 3 | **Como** cliente, **eu quero** saber quando não há contas em aberto, com o protocolo do atendimento, **para que** eu tenha um comprovante da consulta. |
-| **HU10** | Épico 4 | **Como** cliente, **eu quero** uma voz natural e respostas rápidas, **para que** a conversa pareça com um atendimento humano. |
-| **HU11** | Épico 5 | **Como** cliente, **eu quero** que meu CPF não seja enviado à inteligência artificial, **para que** meus dados pessoais fiquem protegidos. |
+- **Atendimento Omnichannel Acessível:**
+  - **Canal com o Cliente:** suporte a **Telegram** (Bot API oficial, com envio de mensagens de voz OGG/Opus, indicadores de ação e avisos assíncronos de progresso via *Virtual Threads*) e **WhatsApp Web**.
+  - **Canal com as Empresas:** atendimento real automatizado com a **Equatorial** via WhatsApp Web (`CompanyAgent` + `CompanyBridge`) e suporte polimórfico simulado (`SimulatedCompanyService`) para **CAEMA, Claro, Vivo e TIM**.
+- **Pipeline Resiliente de Transcrição (STT):**
+  - Transcrição principal em nuvem via **NVIDIA Parakeet** com retentativas exponenciais (`RetryingSpeechToText`) e *Circuit Breaker* (`FallbackSpeechToText`).
+  - Fallback local 100% offline via **Vosk** (`VoskSpeechToText`), com download automático do modelo em português (`VoskModelDownloader`).
+  - Conversão inteligente de números por extenso para algarismos (`SpokenNumbers`) e seleção de hipóteses alternativas do Vosk validada pelos dígitos verificadores do CPF (`VoskNumberSearch` + `Cpf`).
+- **Agente Autônomo de Atendimento (`CompanyAgent`):**
+  - Navegação automática em menus numerados e botões interativos (`Opções: [A] [B]`), bloqueando botões de links externos.
+  - Detecção automática de ausência de débitos com captura de protocolo, encerramento de sessões antigas ao trocar de titular (`ANOTHER_HOLDER`) e resposta a pesquisas de satisfação.
+  - Solicitação dinâmica de dados extras ao cliente (`MissingDataException`) quando exigidos pela concessionária, retomando o atendimento do ponto em que parou.
+  - Persistência de aprendizados por empresa (`Lessons` em `session/aprendizado-<empresa>.txt`).
+- **Resposta Falada Natural e Rápida (TTS):**
+  - Síntese principal via **Azure AI Speech** (`pt-BR-AntonioNeural`) com fallback para a voz nativa do SO (`SystemTextToSpeech` via WinRT/SAPI no Windows e `say` no macOS).
+  - Cache em memória e em disco (`CachingTextToSpeech`) com pré-aquecimento das falas fixas do roteiro (`PhraseBook`) durante a inicialização.
+  - Empacotamento **OGG/Opus em Java puro** (`OggOpusWriter`, RFCs 3533 e 7845) a partir de frames Opus codificados via WebCodecs no navegador, garantindo entrega como mensagem de voz nativa no WhatsApp.
+- **Segurança e Privacidade (*Privacy-by-Design*):**
+  - Mascaramento obrigatório de dados sensíveis (`{CPF}`) antes de qualquer envio aos modelos de IA; o CPF real é injetado apenas no envio direto à concessionária.
+  - Controle de acesso por lista de conversas/números autorizados (`AllowedChatsPolicy` e `OwnerOnlyPolicy`) e isolamento de credenciais em `config.properties` (ignorado pelo Git).
 
 ---
 
-## 5. MODELAGEM UML
+## 3. Tecnologias e Dependências
 
-### 5.1 Diagrama de Sequência (Geral: segunda via da conta)
+| Tecnologia / Biblioteca | Versão | Papel no Projeto |
+| :--- | :---: | :--- |
+| **Java (JDK)** | `21` | Linguagem principal (Records, Pattern Matching, Switch Expressions, Virtual Threads) |
+| **Maven / Maven Wrapper** | `3.5+` | Gerenciamento de build e dependências (`mvnw` / `mvnw.cmd`) |
+| **Selenium Java** | `4.54.0` | Automação do WhatsApp Web e ponte Web Audio / WebCodecs |
+| **Alpha Cephei Vosk** | `0.3.45` | Reconhecimento de fala local/offline em português |
+| **Jackson Databind** | `2.18.2` | Serialização e parsing JSON das APIs (Telegram, NVIDIA, Azure) |
+| **ZXing Core** | `3.5.3` | Renderização do QR Code de autenticação do WhatsApp direto no terminal |
+| **SLF4J (API + Simple)** | `2.0.16` | Logging estruturado da aplicação |
+| **JUnit Jupiter** | `5.11.4` | Suíte de testes unitários e de integração (32 classes de teste) |
 
-Fluxo principal: o cliente pede a segunda via por áudio e o Tonhão consegue o resultado com o chatbot da empresa.
+---
+
+## 4. Arquitetura do Sistema
+
+### Estrutura de Pacotes (`src/main/java/br/com/assistant`)
+
+```text
+br/com/assistant
+├── App.java                        # Composição das dependências e inicialização dos canais
+├── config/                         # Leitura e validação de config.properties (AppConfig, PhoneNumbers)
+├── bot/                            # Núcleo do bot, controle de duplicidade e loop de resposta
+│   ├── command/                    # Comandos (/ping, /eco, /ajuda) — Padrão Command
+│   ├── handler/                    # Cadeia de handlers (Bridge -> Command -> Conversation)
+│   └── policy/                     # Políticas de autorização (OwnerOnlyPolicy, AllowedChatsPolicy)
+├── conversation/                   # Motor conversacional do Tonhão (Assistant, Conversation, PhraseBook)
+│   └── ...                         # IntentRecognizer (NVIDIA, Keywords, Fallback) e CompanyService
+├── company/                        # Agente autônomo e ponte com concessionárias
+│   ├── CompanyAgent.java           # Máquina de navegação no chatbot da empresa + privacidade {CPF}
+│   ├── CompanyBridge.java          # Ponte Telegram <-> WhatsApp e registro de transcrições
+│   ├── NvidiaAgentBrain.java       # Tomada de decisão via LLM para menus e respostas dinâmicas
+│   └── Lessons.java                # Persistência de aprendizados de cada concessionária
+├── messaging/                      # Contratos de mensageria, áudio e adaptadores de canal
+│   ├── OggOpusWriter.java          # Empacotador OGG/Opus em Java puro (RFC 3533 / RFC 7845)
+│   ├── telegram/                   # TelegramClient (Bot API oficial)
+│   └── selenium/                   # SeleniumWhatsAppClient, WhatsAppWebPage (Page Object), QrCodeTerminal
+├── speech/                         # Síntese de voz (Azure, Sistema, Cache, Encurtamento, Fallback)
+├── transcription/                  # Reconhecimento de fala (NVIDIA, Vosk, Retry, Circuit Breaker)
+└── text/                           # Utilitários de domínio (validação/formatação de Cpf e SpokenNumbers)
+```
+
+### Diagrama de Sequência — Fluxo Completo (Segunda Via por Áudio)
 
 ```mermaid
 sequenceDiagram
@@ -131,62 +108,50 @@ sequenceDiagram
     participant TG as TelegramClient
     participant Bot
     participant CH as ConversationHandler
-    participant STT as SpeechToText (NVIDIA)
+    participant STT as SpeechToText (NVIDIA / Vosk)
     participant AS as Assistant
     participant IR as IntentRecognizer (NVIDIA)
     participant AG as CompanyAgent
     participant BR as CompanyBridge
     participant WA as SeleniumWhatsAppClient
-    actor Empresa as Chatbot da empresa
-    participant TTS as TextToSpeech (Azure)
+    actor Empresa as Chatbot da Empresa
+    participant TTS as TextToSpeech (Azure / Sistema)
 
-    Cliente->>TG: áudio "quero a segunda via da Equatorial"
+    Cliente->>TG: Áudio: "quero a segunda via da Equatorial"
     TG->>Bot: onMessage(mensagem)
     Bot->>CH: reply(mensagem)
     CH->>STT: transcribe(áudio)
-    STT-->>CH: texto
+    STT-->>CH: "quero a segunda via da Equatorial"
     CH->>AS: reply(contato, nome, texto)
     AS->>IR: understand(texto, contexto)
     IR-->>AS: Understanding(SECOND_COPY, Equatorial)
-    AS-->>Bot: Answer(resumo do pedido, "sim ou não?")
+    AS-->>Bot: Answer(resumo do pedido + confirmação)
     Bot->>TTS: synthesize(fala)
     Bot->>TG: sendText + sendAudio
-    TG-->>Cliente: resumo do pedido em texto e áudio
-    Cliente->>TG: "sim" e depois o CPF
+    TG-->>Cliente: Resumo em texto e voz
+
+    Cliente->>TG: "Sim" + CPF
     TG->>Bot: onMessage(...)
     Bot->>AS: reply(...)
     AS->>AG: fetch(Equatorial, SECOND_COPY, dados)
-    AG->>BR: attachAgent(caixa de entrada)
-    loop até a empresa entregar a conta
+    AG->>BR: attachAgent(inbox)
+    loop Até obter fatura, ausência de débitos ou pedir dado extra
         AG->>BR: sendAsAgent(texto) / chooseOption(botão)
         BR->>WA: sendText / clickOption
-        WA->>Empresa: mensagem ou toque no botão
-        Empresa-->>WA: resposta (menu, botões, pergunta)
+        WA->>Empresa: Mensagem ou clique no botão
+        Empresa-->>WA: Resposta (menu, botões, solicitação ou fatura)
         WA->>BR: onMessage(resposta)
-        BR->>AG: entrega na caixa de entrada
-        AG->>AG: decide (regra fixa ou AgentBrain/NVIDIA)
+        BR->>AG: Entrega na inbox (mascarando {CPF})
+        AG->>AG: Decide próximo passo (regra determinística ou NvidiaAgentBrain)
     end
-    AG-->>AS: Bill(valor, vencimento, código)
-    AS-->>Bot: Answer(resultado)
+    AG-->>AS: Bill(valor, vencimento, linha digitável / protocolo)
+    AS-->>Bot: Answer(resultado formatado)
     Bot->>TTS: synthesize(fala)
     Bot->>TG: sendText + sendAudio
-    TG-->>Cliente: valor e vencimento em texto e áudio
+    TG-->>Cliente: Resultado completo em texto e áudio
 ```
 
-#### Detalhamento das mensagens
-1. O **Cliente** envia um áudio. O `TelegramClient` o entrega ao `Bot` (`onMessage`).
-2. O `Bot` repassa a mensagem à cadeia de `MessageHandler`. O `ConversationHandler` transcreve o áudio com o `SpeechToText`.
-3. O `Assistant` usa o `IntentRecognizer` para entender o pedido e responde com o resumo, pedindo confirmação.
-4. O `Bot` gera a voz com o `TextToSpeech` e envia texto e áudio ao cliente.
-5. Com o "sim" e o CPF, o `Assistant` chama `CompanyAgent.fetch(...)`.
-6. O `CompanyAgent` conversa com a empresa pelo `CompanyBridge` e pelo `SeleniumWhatsAppClient`. A cada resposta, decide por regra fixa (menu, botão, fim de atendimento) ou pergunta ao `AgentBrain` (NVIDIA).
-7. Quando a empresa informa a conta, o agente devolve um `Bill`, e o `Assistant` monta a resposta final, entregue em texto e áudio.
-
----
-
-### 5.2 Diagrama de Classes (Modelagem Estática de Domínio)
-
-Principais classes do sistema, com atributos, métodos, visibilidades (`+` público, `-` privado, `~` pacote) e relacionamentos.
+### Diagrama de Classes — Visão Arquitetural
 
 ```mermaid
 classDiagram
@@ -197,54 +162,38 @@ classDiagram
         +sendText(to, text) void
         +sendAudio(to, audio) void
         +clickOption(to, label) boolean
+        +recentIncoming(number, count) List~String~
     }
     class MessageListener {
         <<interface>>
         +onMessage(message) void
     }
-    class TelegramClient {
-        -token : String
-        -http : HttpClient
-        +run(listener) void
-        +sendText(chatId, text) void
-        +sendAudio(chatId, audio) void
-    }
-    class SeleniumWhatsAppClient {
-        -driver : WebDriver
-        -openChatNumber : String
-        +run(listener) void
-        +sendText(number, text) void
-        +clickOption(number, label) boolean
-    }
+    class TelegramClient
+    class SeleniumWhatsAppClient
+    class WhatsAppWebPage
+
     class Bot {
         -handlers : List~MessageHandler~
         -gateway : MessagingGateway
         -voice : TextToSpeech
         -accessPolicy : AccessPolicy
-        -settings : BotSettings
         +onMessage(message) void
-        -format(text) String
     }
     class MessageHandler {
         <<interface>>
         +canHandle(message) boolean
         +reply(message) Reply
     }
-    class ConversationHandler {
-        -assistant : Assistant
-        -speechToText : SpeechToText
-        +reply(message) Reply
-    }
-    class CommandHandler
     class CompanyBridgeHandler
+    class CommandHandler
+    class ConversationHandler
 
     class Assistant {
-        -conversations : Map
+        -conversations : Map~String, Conversation~
         -recognizer : IntentRecognizer
         -companies : CompanyService
         -phrases : PhraseBook
         +reply(contact, name, text) Answer
-        -contactCompany(...) Answer
     }
     class Conversation {
         -stage : Stage
@@ -252,9 +201,6 @@ classDiagram
         -company : String
         -cpf : String
         -extraData : Map
-        +stage() Stage
-        ~forgetCustomer() void
-        ~reset() void
     }
     class Stage {
         <<enumeration>>
@@ -264,21 +210,6 @@ classDiagram
         AWAITING_CPF
         AWAITING_COMPANY_DATA
     }
-    class Service {
-        <<enumeration>>
-        SECOND_COPY
-        DEBTS
-    }
-    class PhraseBook {
-        +say(moment, values) String
-    }
-    class IntentRecognizer {
-        <<interface>>
-        +understand(text, context) Understanding
-    }
-    class NvidiaIntentRecognizer
-    class KeywordIntentRecognizer
-    class FallbackIntentRecognizer
 
     class CompanyService {
         <<interface>>
@@ -290,31 +221,16 @@ classDiagram
         -bridge : CompanyBridge
         -brain : AgentBrain
         -lessons : Lessons
-        -transcript : List~String~
         +fetch(company, service, data) Bill
-        -answer(text, heard, data) void
-        ~menuChoice(text, service)$ String
-        ~mask(text, data)$ String
     }
-    class CompanyBridge {
-        -company : String
-        -companyNumber : String
-        -whatsapp : MessagingGateway
-        +sendAsAgent(text) void
-        +chooseOption(label) void
-        +onMessage(message) void
-    }
+    class CompanyBridge
     class AgentBrain {
         <<interface>>
         +decide(company, service, transcript, known) AgentDecision
         +choose(company, service, question, options) String
     }
     class NvidiaAgentBrain
-    class Lessons {
-        -file : Path
-        ~learn(lesson) void
-        ~all() List~String~
-    }
+    class Lessons
     class Bill {
         <<record>>
         +company : String
@@ -327,100 +243,104 @@ classDiagram
         <<interface>>
         +synthesize(text) AudioAttachment
     }
+    class ShortenedTextToSpeech
+    class CachingTextToSpeech
+    class FallbackTextToSpeech
     class AzureTextToSpeech
-    class CachingTextToSpeech {
-        -delegate : TextToSpeech
-        -folder : Path
-    }
+    class SystemTextToSpeech
+
     class SpeechToText {
         <<interface>>
         +transcribe(audio) String
     }
+    class NormalizingSpeechToText
+    class FallbackSpeechToText
+    class RetryingSpeechToText
     class NvidiaSpeechToText
     class VoskSpeechToText
 
-    class RuntimeException
-    class CompanyUnavailableException
-    class MissingDataException {
-        -field : String
-        +field() String
-    }
-
     MessagingGateway <|.. TelegramClient
     MessagingGateway <|.. SeleniumWhatsAppClient
+    SeleniumWhatsAppClient --> WhatsAppWebPage
     MessageListener <|.. Bot
     MessageListener <|.. CompanyBridge
-    MessageHandler <|.. ConversationHandler
-    MessageHandler <|.. CommandHandler
     MessageHandler <|.. CompanyBridgeHandler
-    IntentRecognizer <|.. NvidiaIntentRecognizer
-    IntentRecognizer <|.. KeywordIntentRecognizer
-    IntentRecognizer <|.. FallbackIntentRecognizer
-    CompanyService <|.. SimulatedCompanyService
-    CompanyService <|.. CompanyAgent
-    AgentBrain <|.. NvidiaAgentBrain
-    TextToSpeech <|.. AzureTextToSpeech
-    TextToSpeech <|.. CachingTextToSpeech
-    SpeechToText <|.. NvidiaSpeechToText
-    SpeechToText <|.. VoskSpeechToText
-    RuntimeException <|-- CompanyUnavailableException
-    RuntimeException <|-- MissingDataException
+    MessageHandler <|.. CommandHandler
+    MessageHandler <|.. ConversationHandler
 
-    Bot o-- "1..*" MessageHandler : agregação
-    Bot --> MessagingGateway : associação
-    Bot --> TextToSpeech : associação
+    Bot o-- "1..*" MessageHandler
+    Bot --> MessagingGateway
+    Bot --> TextToSpeech
     ConversationHandler --> Assistant
     ConversationHandler --> SpeechToText
-    Assistant *-- "0..*" Conversation : composição
-    Assistant --> IntentRecognizer
+    Assistant *-- "0..*" Conversation
     Assistant --> CompanyService
-    Assistant o-- PhraseBook : agregação
     Conversation --> Stage
-    Conversation --> Service
-    CompanyAgent --> CompanyBridge : associação
+
+    CompanyService <|.. SimulatedCompanyService
+    CompanyService <|.. CompanyAgent
+    CompanyAgent --> CompanyBridge
     CompanyAgent --> AgentBrain
-    CompanyAgent *-- Lessons : composição
+    CompanyAgent *-- Lessons
     CompanyAgent ..> Bill : cria
-    CompanyBridge --> MessagingGateway
-    CachingTextToSpeech o-- TextToSpeech : decora
-    FallbackIntentRecognizer o-- IntentRecognizer : reserva
+    AgentBrain <|.. NvidiaAgentBrain
+
+    TextToSpeech <|.. ShortenedTextToSpeech
+    TextToSpeech <|.. CachingTextToSpeech
+    TextToSpeech <|.. FallbackTextToSpeech
+    TextToSpeech <|.. AzureTextToSpeech
+    TextToSpeech <|.. SystemTextToSpeech
+    ShortenedTextToSpeech o-- TextToSpeech
+    CachingTextToSpeech o-- TextToSpeech
+    FallbackTextToSpeech o-- "1..*" TextToSpeech
+
+    SpeechToText <|.. NormalizingSpeechToText
+    SpeechToText <|.. FallbackSpeechToText
+    SpeechToText <|.. RetryingSpeechToText
+    SpeechToText <|.. NvidiaSpeechToText
+    SpeechToText <|.. VoskSpeechToText
+    NormalizingSpeechToText o-- SpeechToText
+    FallbackSpeechToText o-- "1..*" SpeechToText
+    RetryingSpeechToText o-- SpeechToText
 ```
 
-#### Descrição das principais classes
+---
 
-| Classe | Responsabilidade |
-| :--- | :--- |
-| `Bot` | Recebe cada mensagem, passa pela cadeia de handlers e envia a resposta formatada, em texto e áudio. |
-| `ConversationHandler` | Transcreve áudios e entrega o texto ao `Assistant`. |
-| `Assistant` | Conduz o roteiro da conversa (máquina de estados) e aciona a empresa quando o pedido está completo. |
-| `Conversation` | Guarda o estado de cada cliente: etapa, serviço, empresa, CPF e dados extras. |
-| `IntentRecognizer` | Interpreta o pedido (NVIDIA, palavras-chave ou as duas em sequência). |
-| `CompanyService` | Contrato para obter a conta de uma empresa (simulada ou real). |
-| `CompanyAgent` | Conversa com o chatbot da empresa: menus, botões, dados, fim de atendimento e aprendizado. |
-| `CompanyBridge` | Liga o agente ao WhatsApp da empresa e registra a conversa. |
-| `AgentBrain` | Decide a próxima resposta à empresa e escolhe a opção mais adequada ao pedido. |
-| `TextToSpeech` / `SpeechToText` | Voz de saída (Azure, com cache) e transcrição de entrada (NVIDIA ou Vosk). |
-| `TelegramClient` / `SeleniumWhatsAppClient` | Adaptadores dos canais Telegram e WhatsApp Web para a mesma interface `MessagingGateway`. |
+## 5. Conceitos de POO e Padrões de Projeto Aplicados
 
-#### Mapeamento dos relacionamentos orientados a objetos
+| Padrão / Conceito | Onde está no Código | Papel na Arquitetura |
+| :--- | :--- | :--- |
+| **Adapter** | `TelegramClient`, `SeleniumWhatsAppClient`, `SystemTextToSpeech` | Unificam APIs externas e recursos nativos do SO sob as interfaces `MessagingGateway`, `AudioConverter` e `TextToSpeech`. |
+| **Strategy** | `IntentRecognizer`, `CompanyService`, `AgentBrain`, `TextToSpeech`, `SpeechToText`, `AccessPolicy` | Permite alternar provedores de IA, voz, transcrição, regras de acesso e atendimento real/simulado sem alterar o núcleo do bot. |
+| **Chain of Responsibility** | `MessageHandler` (`CompanyBridgeHandler` → `CommandHandler` → `ConversationHandler`), `FallbackTextToSpeech`, `FallbackIntentRecognizer` | Encadeia tratadores de mensagens e mecanismos de contingência em ordem de prioridade. |
+| **Decorator** | `CachingTextToSpeech`, `ShortenedTextToSpeech`, `RetryingSpeechToText`, `NormalizingSpeechToText` | Adiciona cache em disco, limite de caracteres falados, retentativas e normalização de números sem modificar os provedores originais. |
+| **Circuit Breaker** | `FallbackSpeechToText` | Pausa temporariamente provedores de transcrição após erros HTTP `429`/`5xx`/timeout para evitar latência em cascata. |
+| **State (Máquina de Estados)** | `Conversation.Stage` + `Assistant` | Controla as transições da conversa (`IDLE`, `AWAITING_COMPANY`, `AWAITING_CONFIRMATION`, `AWAITING_CPF`, `AWAITING_COMPANY_DATA`). |
+| **Observer** | `MessageListener` implementado por `Bot` e `CompanyBridge` | Desacopla a leitura de novas mensagens nos canais da lógica de processamento e roteamento. |
+| **Command** | `Command`, `CommandRegistry`, `PingCommand`, `EchoCommand`, `HelpCommand` | Encapsula comandos administrativos extensíveis sem alterar o `Bot`. |
+| **Page Object & Factory** | `WhatsAppWebPage` e `BrowserFactory` | Isola seletores CSS/DOM do WhatsApp Web e encapsula a criação do WebDriver (Chrome/Edge). |
+| **Specification** | `Cpf.isValid` utilizado por `VoskNumberSearch` | Valida dígitos verificadores para selecionar a hipótese correta do reconhecedor de voz offline. |
 
-| Relacionamento | Onde aparece |
-| :--- | :--- |
-| **Herança** | `CompanyUnavailableException` e `MissingDataException` estendem `RuntimeException`. |
-| **Realização (interface)** | `TelegramClient` e `SeleniumWhatsAppClient` implementam `MessagingGateway`; `CompanyAgent` e `SimulatedCompanyService` implementam `CompanyService`. |
-| **Composição** | `Assistant` cria e controla as `Conversation` de cada cliente (deixam de existir com ele); `CompanyAgent` contém suas `Lessons`. |
-| **Agregação** | `Bot` recebe a lista de `MessageHandler` já criada (os handlers existem independentemente dele); `CachingTextToSpeech` envolve outro `TextToSpeech`. |
-| **Associação** | `CompanyAgent` usa o `CompanyBridge`; `Bot` usa o `MessagingGateway` e o `TextToSpeech`. |
-| **Polimorfismo** | O `Assistant` trabalha com `CompanyService` sem saber se a empresa é real ou simulada; o `Bot` envia pelo Telegram ou pelo WhatsApp pela mesma interface. |
+---
 
-#### Padrões de projeto utilizados
+## 6. Como Configurar e Executar
 
-| Padrão | Onde |
-| :--- | :--- |
-| Strategy | `IntentRecognizer`, `CompanyService`, `AgentBrain`, `TextToSpeech`, `SpeechToText`, `AccessPolicy` |
-| Chain of Responsibility | `MessageHandler` (comandos → ponte → conversa) |
-| Decorator | `CachingTextToSpeech`, `ShortenedTextToSpeech`, `RetryingSpeechToText` |
-| Adapter | `TelegramClient` e `SeleniumWhatsAppClient` como `MessagingGateway` |
-| Observer | `MessageListener` (`Bot` e `CompanyBridge` ouvem as mensagens) |
-| State | `Conversation.Stage` conduz o roteiro do `Assistant` |
-| Page Object | `WhatsAppWebPage` isola os seletores do WhatsApp Web |
+1. **Crie o arquivo de configuração local** a partir do modelo:
+   ```bash
+   cp config.example.properties config.properties
+   ```
+2. **Preencha os parâmetros principais** no `config.properties`:
+   - `bot.channel=telegram` (ou `whatsapp`) e `telegram.bot-token` (gerado no `@BotFather`).
+   - `bot.self-number` e, opcionalmente, `equatorial.whatsapp` para ativar a ponte real com a Equatorial.
+   - `nvidia.api-key` e `azure.speech-key` / `azure.speech-region` (opcionais: sem chaves, o sistema opera automaticamente com **Vosk offline**, **palavras-chave** e **voz nativa do sistema operacional**).
+3. **Execute os testes e inicie a aplicação** usando o Maven Wrapper:
+   ```bash
+   # Rodar todas as 32 suítes de teste
+   ./mvnw clean test
+
+   # Compilar e iniciar o assistente
+   ./mvnw compile exec:java
+   ```
+   *(No Windows, utilize `.\mvnw.cmd` em vez de `./mvnw`.)*
+
+Para instruções detalhadas sobre QR Code no terminal, modos de execução *headless*, solução de problemas e exemplos de uso, consulte **[docs/COMO-RODAR.md](docs/COMO-RODAR.md)**.
